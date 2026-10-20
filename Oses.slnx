@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Oses.Sdk/Oses.Sdk.csproj" />
+  </Folder>
+</Solution>
