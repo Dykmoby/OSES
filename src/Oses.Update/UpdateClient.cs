@@ -22,12 +22,18 @@ public sealed partial class UpdateClient
 
     private readonly HttpClient _http;
     private readonly string _dataDir;
+    private readonly Func<string, bool> _sudoersValid;
 
     /// <param name="http">Shared client; its <c>Timeout</c> only limits the wait for response headers here.</param>
-    public UpdateClient(HttpClient http, string? dataDir = null)
+    /// <param name="sudoersValid">
+    /// Checks <c>system/sudoers.d/oses</c> of a new system package before the switch (path → valid). Default:
+    /// <see cref="SudoersCheck.IsValid"/> (<c>visudo -cf</c>; without visudo, e.g. on the PC, everything passes).
+    /// </param>
+    public UpdateClient(HttpClient http, string? dataDir = null, Func<string, bool>? sudoersValid = null)
     {
         _http = http ?? throw new ArgumentNullException(nameof(http));
         _dataDir = dataDir ?? OsesPaths.DataDir;
+        _sudoersValid = sudoersValid ?? SudoersCheck.IsValid;
     }
 
     // ---------------------------------------------------------------- check
@@ -174,7 +180,7 @@ public sealed partial class UpdateClient
             progress?.Report(new UpdateProgress(UpdateStage.Extracting, 0, 1));
             await Task.Run(() => TarExtractor.Extract(download, partial, progress, ct), ct).ConfigureAwait(false);
             FileTree.DeleteTree(download);
-            ValidatePackage(check.Package, manifest, partial);
+            await Task.Run(() => ValidatePackage(check.Package, manifest, partial), ct).ConfigureAwait(false);
 
             progress?.Report(new UpdateProgress(UpdateStage.Switching, 0, 1));
             FileTree.DeleteTree(target);
@@ -266,13 +272,18 @@ public sealed partial class UpdateClient
         progress?.Report(new UpdateProgress(UpdateStage.Verifying, 1, 1));
     }
 
-    private static void ValidatePackage(InstalledPackage package, UpdateManifest manifest, string dir)
+    private void ValidatePackage(InstalledPackage package, UpdateManifest manifest, string dir)
     {
         if (package.IsSystem)
         {
             string versionFile = Path.Combine(dir, "version");
             if (File.Exists(versionFile) && File.ReadAllText(versionFile).Trim() != manifest.Version)
                 throw new UpdateException("Версия внутри пакета не совпадает с манифестом");
+            // oses-system-apply checks it again before installing; rejecting here keeps such a version from
+            // becoming current at all (a broken sudoers file would lock out sudo).
+            string sudoers = Path.Combine(dir, SudoersCheck.PackagePath);
+            if (File.Exists(sudoers) && !_sudoersValid(sudoers))
+                throw new UpdateException("в пакете системы файл sudoers не прошёл проверку visudo");
             return;
         }
 
