@@ -6,7 +6,7 @@
 # <system-dir> is a copy of the repository's system/ folder (default: the one
 # next to this script). Installs:
 #   *.service                  -> /etc/systemd/system/   (enabled, not started)
-#   oses-rollback, oses-supervisor-post, oses-usb-hub-* -> /usr/local/sbin/
+#   oses-rollback, oses-supervisor-post, oses-usb-hub-*, oses-wifi-ht-fix -> /usr/local/sbin/
 #   sudoers.d/oses             -> /etc/sudoers.d/oses     (checked with visudo first)
 #   i2c-dev                    -> /etc/modules-load.d/oses.conf (and loaded now)
 # The OSES binaries themselves come with the system package in
@@ -23,10 +23,10 @@ if [ "${1:-}" = --start ]; then
 fi
 SRC=${1:-$(cd "$(dirname "$0")/../system" && pwd)}
 UNITS="oses-statusd.service oses-supervisor.service oses-rollback.service
-       oses-usb-hub-check.service oses-usb-hub-watch.service"
-SCRIPTS="oses-rollback oses-supervisor-post oses-usb-hub-check oses-usb-hub-watch"
+       oses-usb-hub-check.service oses-usb-hub-watch.service oses-wifi-ht-fix.service"
+SCRIPTS="oses-rollback oses-supervisor-post oses-usb-hub-check oses-usb-hub-watch oses-wifi-ht-fix"
 ENABLE="oses-statusd.service oses-supervisor.service
-        oses-usb-hub-check.service oses-usb-hub-watch.service"
+        oses-usb-hub-check.service oses-usb-hub-watch.service oses-wifi-ht-fix.service"
 
 die() { echo "install-system: $*" >&2; exit 1; }
 log() { echo "install-system: $*"; }

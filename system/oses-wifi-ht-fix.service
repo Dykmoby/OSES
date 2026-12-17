@@ -1,0 +1,15 @@
+[Unit]
+Description=OSES: make the Wi-Fi driver advertise 802.11n (stops drops every ~60 s)
+# Before NetworkManager connects, so the first association already uses HT.
+After=sys-subsystem-net-devices-wlan0.device
+Wants=sys-subsystem-net-devices-wlan0.device
+Before=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oses-wifi-ht-fix
+RemainAfterExit=yes
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

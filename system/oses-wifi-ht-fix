@@ -1,0 +1,56 @@
+#!/bin/sh
+# OSES: make brcmfmac advertise 802.11n (HT) on the Zero 2 W.
+#
+# Seen on kernel 6.18 + BCM43430/1 with the 43436s firmware (2026-12-17): after
+# boot the driver applies the Wi-Fi country (cfg80211.ieee80211_regdom) while
+# the firmware reports no HT, so the 2.4 GHz band has no HT capabilities. The
+# driver still reports the association as HT20, and 60 s after every regulatory
+# change cfg80211's reg_check_chans_work finds HT20 "unusable" without HT and
+# disconnects (reason 3, locally generated). The disconnect restores the
+# regulatory settings, which schedules the next check: a drop every ~61 s.
+# Re-applying the same country does nothing (brcmfmac skips a country that is
+# already set), so switch to another country and back: the driver then re-reads
+# the firmware's capabilities and HT appears.
+
+IW=/usr/sbin/iw
+log() { echo "oses-wifi-ht-fix: $*"; }
+
+has_ht() { "$IW" phy phy0 info 2>/dev/null | sed -n '/Band 1:/,/Bitrates/p' | grep -q 'HT20\|MCS'; }
+
+[ -x "$IW" ] || { log "iw not installed, nothing to do"; exit 0; }
+
+# Wait for the radio (up to 30 s).
+i=0
+while ! "$IW" phy phy0 info >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -ge 30 ] && { log "phy0 not found, nothing to do"; exit 0; }
+    sleep 1
+done
+
+if has_ht; then
+    log "HT already advertised, nothing to do"
+    exit 0
+fi
+
+# The configured country: the global regdomain, else the kernel command line.
+country=$("$IW" reg get | sed -n '1,/^phy#/s/^country \([A-Z][A-Z]\):.*/\1/p' | head -1)
+if [ -z "$country" ] || [ "$country" = 00 ]; then
+    country=$(sed -n 's/.*cfg80211.ieee80211_regdom=\([A-Z][A-Z]\).*/\1/p' /proc/cmdline)
+fi
+[ -n "$country" ] || { log "no Wi-Fi country configured, nothing to do"; exit 0; }
+
+other=DE
+[ "$country" = DE ] && other=FR
+
+for attempt in 1 2 3; do
+    "$IW" reg set "$other"
+    sleep 1
+    "$IW" reg set "$country"
+    sleep 2
+    if has_ht; then
+        log "HT advertised after re-applying country $country (attempt $attempt)"
+        exit 0
+    fi
+done
+log "HT still missing after 3 attempts (country $country); Wi-Fi may drop every ~60 s"
+exit 0

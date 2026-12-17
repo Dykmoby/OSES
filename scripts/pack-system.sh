@@ -76,7 +76,7 @@ printf '%s\n' "$VERSION" > "$STAGE/version"
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
 chmod 0755 "$STAGE/bin/"* "$STAGE/shell/Oses.Shell" "$STAGE/scripts/install-system.sh" \
-    "$STAGE/system/oses-rollback" "$STAGE/system/oses-supervisor-post" "$STAGE/system/oses-usb-hub-check" "$STAGE/system/oses-usb-hub-watch"
+    "$STAGE/system/oses-rollback" "$STAGE/system/oses-supervisor-post" "$STAGE/system/oses-usb-hub-check" "$STAGE/system/oses-usb-hub-watch" "$STAGE/system/oses-wifi-ht-fix"
 # Скрипты и юниты не должны нести CRLF.
 for f in "$STAGE/scripts/install-system.sh" "$STAGE/system/"oses-* "$STAGE/system/sudoers.d/oses"; do
     sed -i 's/\r$//' "$f"
