@@ -341,3 +341,6 @@ apply (загрузка, выход 10, `oses-rollback`, `deploy --start`), и �
 - Релиз: GitHub Actions (`.github/workflows/release.yml`, тег `v*`) — раннер `ubuntu-24.04-arm` (glibc 2.39 <= 2.41 консоли),
   NativeAOT, публикация в GitHub Releases; теги с `-` — prerelease, не попадают в `releases/latest`. Репозиторий —
   https://github.com/Dykmoby/OSES (публичный).
+  NativeAOT-оболочка проверена на консоли 18.12 (сборка раннера, 0.1.6-rc.9): меню, геймпад, запуск Stardew и
+  возврат «домой» работают; первый кадр через 2,2 с после запуска процесса против ~3,9 с у self-contained R2R,
+  RSS 77 МБ против ~105 МБ. Все бинарники пакета требуют не новее GLIBC_2.38.

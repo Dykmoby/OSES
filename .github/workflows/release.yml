@@ -132,7 +132,7 @@ jobs:
 
       - name: Публикация оболочки (NativeAOT)
         # Raylib-cs: P/Invoke через DllImport, рефлексии в коде нет (JSON через source generator,
-        # IsAotCompatible=true во всех трёх проектах), так что NativeAOT должен идти. libraylib.so (DRM) csproj
+        # IsAotCompatible=true во всех трёх проектах); на консоли проверено 18.12 (см. docs/stage2-spec.md). libraylib.so (DRM) csproj
         # копирует рядом с бинарником (CopyToPublishDirectory), Raylib-cs найдёт его dlopen-ом по имени.
         # Цель OsesTrimRuntimeExtras удаляет файлы .NET-рантайма, которых при AOT нет - Delete молча пропускает.
         if: steps.ver.outputs.aot == 'true'
