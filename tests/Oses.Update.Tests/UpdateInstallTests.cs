@@ -35,7 +35,9 @@ public sealed class UpdateInstallTests : IDisposable
         return await Client().CheckAsync(package);
     }
 
-    private UpdateClient Client() => new(new HttpClient(_handler), _data.Dir);
+    private Func<string, bool>? _sudoersValid;
+
+    private UpdateClient Client() => new(new HttpClient(_handler), _data.Dir, _sudoersValid);
 
     private string[] VersionsDir(string root) =>
         Directory.GetFileSystemEntries(Path.Combine(root, "versions")).Select(Path.GetFileName).Order().ToArray()!;
@@ -127,6 +129,52 @@ public sealed class UpdateInstallTests : IDisposable
         UpdateCheck check = await Check(game, archive, "1.1.0");
 
         await AssertFailsCleanly(check, game.Root, "1.0.0");
+    }
+
+    [Fact(SkipUnless = nameof(Env.CanSymlink), SkipType = typeof(Env), Skip = "symlinks are unavailable here")]
+    public async Task SystemPackageSudoersIsCheckedBeforeTheSwitch()
+    {
+        InstalledPackage system = SetupSystem();
+        var seen = new List<string>();
+        _sudoersValid = path => { seen.Add(File.ReadAllText(path)); return true; };
+        byte[] archive = ArchiveBuilder.System("1.1.0").File("oses-system-1.1.0/system/sudoers.d/oses", "# good\n").Build();
+        UpdateCheck check = await Check(system, archive, "1.1.0");
+        await Client().InstallAsync(check);
+
+        Assert.Equal(["# good\n"], seen);
+        Assert.Equal("versions/1.1.0", Target(_data.System, "current"));
+    }
+
+    [Fact(SkipUnless = nameof(Env.CanSymlink), SkipType = typeof(Env), Skip = "symlinks are unavailable here")]
+    public async Task SystemPackageWithBadSudoersIsRejected()
+    {
+        InstalledPackage system = SetupSystem();
+        _sudoersValid = path => !File.ReadAllText(path).Contains("broken");
+        byte[] archive = ArchiveBuilder.System("1.1.0").File("oses-system-1.1.0/system/sudoers.d/oses", "pi ALL=(root broken\n").Build();
+
+        UpdateException ex = await AssertFailsCleanly(await Check(system, archive, "1.1.0"), _data.System, "1.0.0");
+        Assert.Contains("sudoers", ex.Message);
+        Assert.False(File.Exists(Path.Combine(_data.System, "pending")));
+    }
+
+    [Fact]
+    public void RealVisudoAcceptsTheRepoSudoersAndRejectsGarbage()
+    {
+        if (!OperatingSystem.IsLinux() || !File.Exists("/usr/sbin/visudo"))
+            Assert.Skip("no visudo here");
+        string repoSudoers = Path.Combine(RepoRoot(), "system", "sudoers.d", "oses");
+        Assert.True(SudoersCheck.IsValid(repoSudoers));
+        string bad = Path.Combine(_data.Dir, "bad");
+        File.WriteAllText(bad, "pi ALL=(root NOPASSWD /bin/true\n");
+        Assert.False(SudoersCheck.IsValid(bad));
+    }
+
+    private static string RepoRoot()
+    {
+        for (string? d = AppContext.BaseDirectory; d != null; d = Path.GetDirectoryName(d))
+            if (File.Exists(Path.Combine(d, "Oses.slnx")))
+                return d;
+        throw new InvalidOperationException("repository root not found");
     }
 
     [Fact(SkipUnless = nameof(Env.CanSymlink), SkipType = typeof(Env), Skip = "symlinks are unavailable here")]
