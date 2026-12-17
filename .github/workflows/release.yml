@@ -1,0 +1,198 @@
+# Выпуск системы OSES: тег v* -> GitHub Release с oses-system-<v>-linux-arm64.tar.gz и manifest.json.
+# OTA консоли берёт https://github.com/<owner>/oses/releases/latest/download/manifest.json, поэтому
+#   - в манифесте url относительный (имя архива), он раскрывается в .../releases/latest/download/<архив>;
+#   - теги с «-» (0.2.0-rc.1) публикуются как prerelease и не становятся "latest", OTA их не видит.
+#
+#   git tag v0.2.0 && git push origin v0.2.0
+# Ручной запуск (Actions -> Release -> Run workflow): version без «v»; publish=false только собирает и кладёт
+# архив в артефакты прогона, ничего не выпуская.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия без v (0.2.0, 0.2.0-rc.1)'
+        required: true
+        type: string
+      publish:
+        description: 'Создать GitHub Release (тег v<версия> на выбранном коммите)'
+        required: true
+        type: boolean
+        default: false
+      aot:
+        description: 'NativeAOT. Выключить: self-contained + trimmed + ReadyToRun, как в build-system.sh'
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+
+jobs:
+  release:
+    # Родной arm64-раннер GitHub: кросс-компиляция не нужна, NativeAOT и C собираются как есть.
+    # glibc: ubuntu-24.04 несёт glibc 2.39, консоль (Debian 13 trixie) — 2.41. Бинарники, собранные против
+    # старшей glibc, на младшей-или-равной новой запускаются, а наоборот нет. Поэтому 24.04 годится, а
+    # ubuntu-latest, когда он перейдёт на 26.04 (glibc 2.43), для выпуска использовать нельзя.
+    # Так же libdrm/libgbm/libEGL/libGLESv2, к которым линкуется libraylib.so: берутся по SONAME, версии символов
+    # в Mesa 24.x не новее, чем в trixie.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Версия
+        id: ver
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_AOT: ${{ inputs.aot }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == push ]]; then
+              version="${GITHUB_REF_NAME#v}"
+              publish=true
+              aot=true
+          else
+              version="${INPUT_VERSION#v}"
+              publish="$INPUT_PUBLISH"
+              aot="$INPUT_AOT"
+          fi
+          # Как FileTree.IsValidVersionName + SemVer: цифры.цифры.цифры[-пре][+сборка]
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+              echo "::error::bad version '$version' (expected SemVer like 0.2.0)"
+              exit 1
+          fi
+          prerelease=false
+          [[ "$version" == *-* ]] && prerelease=true
+          {
+              echo "version=$version"
+              echo "tag=v$version"
+              echo "publish=$publish"
+              echo "aot=$aot"
+              echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "Версия $version (publish=$publish, aot=$aot, prerelease=$prerelease)"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Пакеты для сборки
+        # build-essential есть на раннере; clang и zlib1g-dev нужны NativeAOT-линковке, -dev остальное - raylib.
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              clang zlib1g-dev libdrm-dev libgbm-dev libegl-dev libgles-dev
+          ldd --version | head -1
+
+      - name: Кэш libraylib.so
+        id: raylib-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/raylib-6.0-drm-arm64
+          key: raylib-drm-arm64-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/raylib-build-local.sh') }}
+
+      - name: Собрать libraylib.so (raylib 6.0, PLATFORM_DRM, GLES2)
+        if: steps.raylib-cache.outputs.cache-hit != 'true'
+        run: scripts/raylib-build-local.sh --out .cache/raylib-6.0-drm-arm64 --work "$RUNNER_TEMP/raylib" --jobs "$(nproc)"
+
+      - name: Проверить libraylib.so
+        run: |
+          cd .cache/raylib-6.0-drm-arm64
+          sha256sum -c SHA256SUMS
+          readelf -h libraylib.so | grep -q AArch64
+          cat BUILD-INFO.txt
+
+      - name: C-части (native/)
+        run: make -C native BUILD="$PWD/out/native-build"
+
+      - name: Тесты C (без /dev/uinput и sudo)
+        # test-nohw = make test с OSES_TEST_NO_UINPUT: тесты виртуального геймпада пропускаются.
+        run: make -C native test-nohw BUILD="$PWD/out/native-build"
+
+      - name: Тесты Oses.Sdk
+        run: dotnet run --project tests/Oses.Sdk.Tests -c Release
+
+      - name: Тесты Oses.Update
+        run: dotnet run --project tests/Oses.Update.Tests -c Release
+
+      - name: Публикация оболочки (NativeAOT)
+        # Raylib-cs: P/Invoke через DllImport, рефлексии в коде нет (JSON через source generator,
+        # IsAotCompatible=true во всех трёх проектах), так что NativeAOT должен идти. libraylib.so (DRM) csproj
+        # копирует рядом с бинарником (CopyToPublishDirectory), Raylib-cs найдёт его dlopen-ом по имени.
+        # Цель OsesTrimRuntimeExtras удаляет файлы .NET-рантайма, которых при AOT нет - Delete молча пропускает.
+        if: steps.ver.outputs.aot == 'true'
+        run: |
+          dotnet publish src/Oses.Shell/Oses.Shell.csproj -c Release -r linux-arm64 \
+              -p:PublishAot=true -p:Version="${{ steps.ver.outputs.version }}" \
+              -o out/shell-publish -nologo -v:q
+
+      - name: Публикация оболочки (self-contained, trimmed, ReadyToRun)
+        # Запасной путь: тот же, что в scripts/build-system.sh. Включается вручную (aot=false), если NativeAOT
+        # на живой консоли не взлетит (например, Raylib-cs упадёт на старте из-за обрезанных биндингов).
+        if: steps.ver.outputs.aot != 'true'
+        run: |
+          dotnet publish src/Oses.Shell/Oses.Shell.csproj -c Release -r linux-arm64 --self-contained \
+              -p:PublishTrimmed=true -p:PublishReadyToRun=true -p:Version="${{ steps.ver.outputs.version }}" \
+              -o out/shell-publish -nologo -v:q
+
+      - name: Упаковка
+        env:
+          OSES_NOTES: OSES ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          file out/shell-publish/Oses.Shell
+          ls -l out/shell-publish
+          scripts/pack-system.sh --version "${{ steps.ver.outputs.version }}" \
+              --shell-dir out/shell-publish --bin-dir out/native-build \
+              --raylib-info .cache/raylib-6.0-drm-arm64/BUILD-INFO.txt --out out/release
+          ls -l out/release
+          cat out/release/manifest.json
+          # Манифест должен совпадать с архивом.
+          tarball="out/release/oses-system-${{ steps.ver.outputs.version }}-linux-arm64.tar.gz"
+          sha="$(sha256sum "$tarball" | cut -d' ' -f1)"
+          grep -q "\"sha256\": \"$sha\"" out/release/manifest.json
+          tar -tzvf "$tarball" | head -40
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: oses-system-${{ steps.ver.outputs.version }}
+          path: |
+            out/release/oses-system-*-linux-arm64.tar.gz
+            out/release/manifest.json
+          if-no-files-found: error
+
+      - name: GitHub Release
+        if: steps.ver.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          PRERELEASE: ${{ steps.ver.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          # Предрелиз не должен становиться "latest": иначе releases/latest/download/manifest.json у всех консолей
+          # начнёт отдавать его. Обычный релиз явно помечается latest.
+          if [[ "$PRERELEASE" == true ]]; then
+              flags=(--prerelease)
+          else
+              flags=(--latest)
+          fi
+          # Для запуска по тегу --target ничего не меняет (тег уже есть); для ручного создаёт тег на этом коммите.
+          gh release create "$TAG" \
+              "out/release/oses-system-$VERSION-linux-arm64.tar.gz" out/release/manifest.json \
+              --title "OSES $VERSION" --notes "OSES $VERSION" --target "$GITHUB_SHA" "${flags[@]}"
