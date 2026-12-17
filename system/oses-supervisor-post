@@ -3,7 +3,8 @@
 #
 # 1. Exit code 10 ("restart the system after an OTA update"): systemd restarts
 #    the supervisor by itself (Restart=always); restart oses-statusd too so both
-#    run the new binaries.
+#    run the new binaries. Both starts first run oses-system-apply.service
+#    (Wants=, After=): units, helpers and sudoers of the new current version.
 # 2. The supervisor owns tty1 (Conflicts=getty@tty1.service) so the text console
 #    never shows between the shell and a game. When the unit is really being
 #    stopped (systemctl stop, disable --now), give tty1 back to a login prompt.

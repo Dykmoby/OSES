@@ -4,6 +4,10 @@ Description=OSES: shell and game supervisor
 # NetworkManager (~20 s at boot), and only matters for PAM logins.
 After=oses-usb-hub-check.service oses-statusd.service getty@tty1.service
 Wants=oses-statusd.service
+# Every start (boot, restart after an OTA update or a rollback, crash) first
+# brings units, helpers and sudoers in line with /data/system/current.
+Wants=oses-system-apply.service
+After=oses-system-apply.service
 # tty1 belongs to the supervisor (see below): no login prompt on the screen
 # while OSES runs. oses-supervisor-post starts getty@tty1 again when the unit
 # is really stopped (not on restarts).

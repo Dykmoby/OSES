@@ -1,0 +1,17 @@
+[Unit]
+Description=OSES: install the system files (units, helpers, sudoers) of the current system version
+# Runs at boot before the OSES services, and again whenever oses-supervisor or
+# oses-statusd start or restart (they have Wants= and After= on this unit):
+# after an OTA update (shell exit code 10), after a rollback, after a crash.
+# Fast and writes nothing when the installed files already match.
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+# No RemainAfterExit: the unit goes back to inactive, so the next start of
+# the supervisor runs it again.
+ExecStart=/usr/local/sbin/oses-system-apply
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

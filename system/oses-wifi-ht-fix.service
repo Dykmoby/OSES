@@ -4,6 +4,8 @@ Description=OSES: make the Wi-Fi driver advertise 802.11n (stops drops every ~60
 After=sys-subsystem-net-devices-wlan0.device
 Wants=sys-subsystem-net-devices-wlan0.device
 Before=NetworkManager.service
+# Start from the files of the current system version.
+After=oses-system-apply.service
 
 [Service]
 Type=oneshot

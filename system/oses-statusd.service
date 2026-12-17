@@ -1,6 +1,9 @@
 [Unit]
 Description=OSES: status daemon (time, Wi-Fi, battery, home combo)
 After=oses-usb-hub-check.service
+# Every start first brings the system files in line with /data/system/current.
+Wants=oses-system-apply.service
+After=oses-system-apply.service
 # Only when the restarts below give up (start limit hit), thanks to
 # RestartMode=direct: then the system package is probably broken.
 OnFailure=oses-rollback.service

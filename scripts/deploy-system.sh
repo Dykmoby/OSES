@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Ставит пакет системы на консоль так же, как OTA, и ставит юниты/sudoers из этого пакета.
+# Ставит пакет системы на консоль так же, как OTA, и приводит юниты/помощники/sudoers к этому пакету тем же кодом,
+# что OTA и каждая загрузка (system/oses-system-apply). Им же один раз ставится сам механизм на консоль, где его не было.
 #
 #   scripts/deploy-system.sh pi@<ip> out/oses-system-<версия>-linux-arm64.tar.gz [--start]
 #
 #   1. копирует архив в /data/system/versions/.download-<v>.tar.gz, распаковывает в versions/<v>.partial
-#      (без папки верхнего уровня), переименовывает в versions/<v>;
+#      (без папки верхнего уровня), проверяет system/sudoers.d/oses через visudo -cf (как OTA: битый sudoers —
+#      отказ до переключения), переименовывает в versions/<v>;
 #   2. previous -> старый current, current -> versions/<v> (атомарно, относительные ссылки);
 #      pending создаётся, только если есть previous (иначе откатываться некуда);
 #      остальные версии удаляются, как после OTA;
-#   3. запускает на консоли sudo sh versions/<v>/scripts/install-system.sh versions/<v>/system
-#      (юниты, sudoers, oses-rollback, службы хаба; включает службы);
+#   3. запускает на консоли sudo sh versions/<v>/scripts/install-system.sh — он зовёт system/oses-system-apply
+#      из пакета: юниты, помощники в /usr/local/sbin, sudoers, modules-load; включает юниты с [Install], убирает то,
+#      чего в новой версии нет (см. docs/stage2-spec.md, «Системные файлы»);
 #   4. если в пакете есть share/gamecontrollerdb.txt, а /data/config/gamecontrollerdb.txt нет — копирует его;
 #   5. с --start перезапускает oses-statusd и oses-supervisor (иначе новая версия заработает после перезагрузки
 #      или перезапуска служб).
@@ -49,6 +52,10 @@ tar -C "$VERS/$V.partial" --strip-components=1 --no-same-owner -xzf "$DL"
 [[ -x "$VERS/$V.partial/bin/oses-supervisor" && -x "$VERS/$V.partial/shell/Oses.Shell" ]] || { echo "в пакете нет bin/oses-supervisor или shell/Oses.Shell" >&2; exit 1; }
 inner=$(cat "$VERS/$V.partial/version" 2>/dev/null || true)
 [[ "$inner" == "$V" ]] || { echo "версия внутри пакета ($inner) не совпадает с именем ($V)" >&2; exit 1; }
+if [[ -f "$VERS/$V.partial/system/sudoers.d/oses" ]] && ! /usr/sbin/visudo -cf "$VERS/$V.partial/system/sudoers.d/oses"; then
+    echo "system/sudoers.d/oses в пакете не проходит visudo -c: пакет не ставится" >&2
+    exit 1
+fi
 sync -f "$VERS/$V.partial" 2>/dev/null || sync
 
 old=$(readlink "$SYS/current" 2>/dev/null || true)
@@ -84,7 +91,8 @@ done
 sync
 
 P=$VERS/$V
-sudo -n sh "$P/scripts/install-system.sh" "$P/system"
+apply_rc=0
+sudo -n sh "$P/scripts/install-system.sh" || apply_rc=$?
 
 if [[ -f "$P/share/gamecontrollerdb.txt" && ! -e /data/config/gamecontrollerdb.txt ]]; then
     mkdir -p /data/config
@@ -99,4 +107,8 @@ if [[ "$START" == --start ]]; then
 fi
 echo "versions: $(ls "$VERS" | tr '\n' ' ')"
 echo "current -> $(readlink "$SYS/current"), previous -> $(readlink "$SYS/previous" 2>/dev/null || echo нет), pending: $([[ -e "$SYS/pending" ]] && echo да || echo нет)"
+if [[ "$apply_rc" != 0 ]]; then
+    echo "ВНИМАНИЕ: системные файлы применены не полностью (oses-system-apply, код $apply_rc), см. выше и /data/system/apply.log" >&2
+    exit 1
+fi
 REMOTE

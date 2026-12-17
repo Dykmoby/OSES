@@ -18,7 +18,8 @@
 #   share/fonts/*.ttf, OFL.txt              шрифты оболочки и их лицензия
 #   share/raylib-BUILD-INFO.txt             откуда libraylib.so (raylib 6.0 с заплаткой, zlib-лицензия требует пометки)
 #   share/gamecontrollerdb.txt              раскладка SDL по умолчанию, если есть system/gamecontrollerdb.txt
-#   system/, scripts/install-system.sh      юниты, sudoers, oses-rollback и установщик (их ставит deploy-system.sh)
+#   system/, scripts/install-system.sh      юниты, помощники, sudoers, modules-load и установщик; на консоли их ставит
+#                                           system/oses-system-apply (при загрузке, после OTA и отката, из deploy-system.sh)
 #   version
 # Архив: одна папка верхнего уровня oses-system-<V>, владелец root, права 0755/0644.
 set -euo pipefail
@@ -75,11 +76,14 @@ printf '%s\n' "$VERSION" > "$STAGE/version"
 # Права: всё читаемое, исполняемые — только нужные. Исходные биты случайны (файлы могли прийти с Windows).
 find "$STAGE" -type d -exec chmod 0755 {} +
 find "$STAGE" -type f -exec chmod 0644 {} +
-chmod 0755 "$STAGE/bin/"* "$STAGE/shell/Oses.Shell" "$STAGE/scripts/install-system.sh" \
-    "$STAGE/system/oses-rollback" "$STAGE/system/oses-supervisor-post" "$STAGE/system/oses-usb-hub-check" "$STAGE/system/oses-usb-hub-watch" "$STAGE/system/oses-wifi-ht-fix"
-# Скрипты и юниты не должны нести CRLF.
-for f in "$STAGE/scripts/install-system.sh" "$STAGE/system/"oses-* "$STAGE/system/sudoers.d/oses"; do
-    sed -i 's/\r$//' "$f"
+chmod 0755 "$STAGE/bin/"* "$STAGE/shell/Oses.Shell" "$STAGE/scripts/install-system.sh"
+# Помощники — system/oses-* без точки в имени (то же правило у oses-system-apply, он ставит их в /usr/local/sbin).
+for f in "$STAGE/system/"oses-*; do
+    case "${f##*/}" in *.*) ;; *) chmod 0755 "$f" ;; esac
+done
+# Скрипты, юниты, sudoers и modules-load не должны нести CRLF.
+for f in "$STAGE/scripts/install-system.sh" "$STAGE/system/"oses-* "$STAGE/system/sudoers.d/"* "$STAGE/system/modules-load.d/"*; do
+    if [[ -f "$f" ]]; then sed -i 's/\r$//' "$f"; fi
 done
 readelf -h "$STAGE/bin/oses-supervisor" | grep -q AArch64 || { echo "bin/oses-supervisor не aarch64" >&2; exit 1; }
 

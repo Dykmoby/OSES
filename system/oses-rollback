@@ -5,7 +5,9 @@
 # If /data/system/pending exists (an OTA update not yet confirmed) and
 # /data/system/previous points to a version, switch current to it, remove
 # pending and previous, log to /data/system/rollback.log and restart both
-# services. Without a pending update there is nothing to roll back to: wait
+# services. Their start pulls in oses-system-apply.service first (Wants=,
+# After=), which brings units, helpers and sudoers back to the restored
+# version. Without a pending update there is nothing to roll back to: wait
 # and try the services again, so the console does not stay dead.
 #
 # Test overrides: OSES_DATA_DIR, OSES_SYSTEMCTL (e.g. "echo systemctl"),

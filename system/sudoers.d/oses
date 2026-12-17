@@ -1,5 +1,6 @@
 # OSES: the only commands the shell (Oses.Shell) and oses-statusd run as root.
-# Installed as /etc/sudoers.d/oses (0440) by scripts/install-system.sh.
+# Installed as /etc/sudoers.d/oses (0440) by oses-system-apply, only after
+# visudo accepted it.
 # Call them as "sudo -n <command> <arguments>" exactly as listed (sudo finds
 # the programs through its secure_path; extra or reordered arguments fail).
 

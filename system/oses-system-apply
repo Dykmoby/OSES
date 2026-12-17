@@ -1,0 +1,456 @@
+#!/bin/sh
+# OSES: make the installed system files match the system package that
+# /data/system/current points to. Runs as root, takes no arguments:
+#   - oses-system-apply.service at boot, before the OSES services, and again
+#     every time oses-supervisor or oses-statusd (re)start (they have Wants=
+#     and After= on it): after an OTA update (shell exit code 10), after a
+#     rollback (supervisor or oses-rollback), after a crash;
+#   - by hand once through install-system.sh (deploy-system.sh, bootstrap).
+# The only source is /data/system/versions/<v>/system/ of the version current
+# points to (current must be the relative link versions/<v>, <v> checked like
+# FileTree.IsValidVersionName). Nothing is taken from arguments or the caller.
+#
+# Managed files (the package's system/ folder is the only list):
+#   system/oses-*.service           -> /etc/systemd/system/            0644
+#   system/oses-*  (no dot)         -> /usr/local/sbin/                0755
+#   system/sudoers.d/oses           -> /etc/sudoers.d/oses             0440
+#   system/modules-load.d/oses.conf -> /etc/modules-load.d/oses.conf   0644
+# All root:root. Sources must be regular files (no symlinks). Units with an
+# [Install] section are enabled, units without one are not. Files an earlier
+# version installed and this one lacks are disabled (units) and removed.
+# sudoers: the new file must pass "visudo -cf" before it replaces the old one
+# and "visudo -c" (whole configuration) after; otherwise the old file stays.
+#
+# Power can be cut at any moment: every file goes to a temporary name in the
+# same directory, is fsynced and renamed over the old one. The list of files
+# installed by OSES lives in /var/lib/oses/system-files. Before anything is
+# changed it is rewritten as "status partial" with the old and the new files,
+# so the next run (every boot runs this) finishes an interrupted one, removals
+# and enable state included. Nothing is written when everything matches.
+#
+# Restarts: running units the package enables whose unit file or helper
+# changed get try-restart, newly installed enabled units are started, both
+# without waiting. oses-statusd, oses-supervisor and this unit are never
+# restarted here: whoever triggered the run starts them, and they start only
+# after it finished (boot, supervisor exit 10, oses-rollback, deploy --start).
+#
+# Exit status: 0 everything matches the package; 1 something was not installed
+# (e.g. sudoers failed visudo: the old file stays; see the journal and
+# /data/system/apply.log); 2 nothing done (no usable current version, or it is
+# not a system package).
+#
+# Test overrides (sandbox, no root needed): OSES_DATA_DIR, OSES_APPLY_ROOT
+# (prefix of /etc, /usr/local/sbin, /var/lib; also skips chown and the root
+# check), OSES_SYSTEMCTL, OSES_VISUDO, OSES_APPLY_STEP_DELAY (seconds to sleep
+# after each installed file, to kill a run midway).
+
+DATA=${OSES_DATA_DIR:-/data}
+SYS=$DATA/system
+R=${OSES_APPLY_ROOT:-}
+SYSTEMCTL=${OSES_SYSTEMCTL:-systemctl}
+VISUDO=${OSES_VISUDO:-visudo}
+DELAY=${OSES_APPLY_STEP_DELAY:-0}
+
+UNIT_DIR=$R/etc/systemd/system
+SBIN_DIR=$R/usr/local/sbin
+SUDOERS_DIR=$R/etc/sudoers.d
+MODLOAD_DIR=$R/etc/modules-load.d
+STATE_DIR=$R/var/lib/oses
+STATE=$STATE_DIR/system-files
+SELF=oses-system-apply
+# Started by others after this run; never restarted from here.
+CORE="unit:oses-statusd.service unit:oses-supervisor.service unit:oses-system-apply.service"
+# Without these the package is not a system package: refuse to touch anything.
+REQUIRED="unit:oses-supervisor.service unit:oses-statusd.service unit:oses-system-apply.service helper:oses-system-apply"
+
+LC_ALL=C
+export LC_ALL
+if [ -z "$R" ]; then
+    PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+    OWNER=0:0
+else
+    OWNER=$(id -u):$(id -g)
+fi
+export PATH
+
+FAILED=0
+NOTES=""
+
+log() { echo "oses-system-apply: $*"; }
+note() { NOTES="$NOTES$(date -Iseconds) $*
+"; }
+fail() { log "ERROR: $*"; note "ERROR: $*"; FAILED=1; }
+die() { log "$*"; exit 2; }
+
+# Appends the notes to /data/system/apply.log (owner like /data/system).
+flush_notes() {
+    [ -n "$NOTES" ] || return 0
+    printf '%s' "$NOTES" >> "$SYS/apply.log"
+    chown --reference="$SYS" "$SYS/apply.log" 2>/dev/null
+    NOTES=""
+}
+
+has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
+
+valid_version() {
+    case $1 in '' | *..* | [!A-Za-z0-9]* | *[!A-Za-z0-9._+-]*) return 1 ;; esac
+    [ "${#1}" -le 100 ]
+}
+
+valid_name() {  # oses-[a-z0-9-]+
+    case $1 in oses-?*) ;; *) return 1 ;; esac
+    case $1 in *[!a-z0-9-]*) return 1 ;; esac
+    return 0
+}
+
+# Entries are "<kind>:<name>": unit:oses-x.service, helper:oses-x,
+# sudoers:oses, modload:oses.conf.
+valid_entry() {
+    case $1 in
+        unit:*.service) _n=${1#unit:}; valid_name "${_n%.service}" ;;
+        helper:*) valid_name "${1#helper:}" ;;
+        sudoers:oses | modload:oses.conf) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+src_of() {
+    case $1 in
+        unit:* | helper:*) echo "$SRC/${1#*:}" ;;
+        sudoers:*) echo "$SRC/sudoers.d/oses" ;;
+        modload:*) echo "$SRC/modules-load.d/oses.conf" ;;
+    esac
+}
+
+dst_of() {
+    case $1 in
+        unit:*) echo "$UNIT_DIR/${1#unit:}" ;;
+        helper:*) echo "$SBIN_DIR/${1#helper:}" ;;
+        sudoers:*) echo "$SUDOERS_DIR/oses" ;;
+        modload:*) echo "$MODLOAD_DIR/oses.conf" ;;
+    esac
+}
+
+mode_of() {
+    case $1 in
+        helper:*) echo 755 ;;
+        sudoers:*) echo 440 ;;
+        *) echo 644 ;;
+    esac
+}
+
+# The [Install] section of a unit file without comments and blank lines.
+install_section() {
+    [ -f "$1" ] || return 0
+    sed -n '/^\[Install\]/,/^\[/{/^\[/d;/^[[:space:]]*[#;]/d;/^[[:space:]]*$/d;p;}' "$1"
+}
+
+# 0 if the installed file differs from the package (content, mode, owner) or is missing.
+differs() {
+    _dst=$(dst_of "$1")
+    [ -f "$_dst" ] && [ ! -L "$_dst" ] || return 0
+    cmp -s "$(src_of "$1")" "$_dst" || return 0
+    [ "$(stat -c '%a %u:%g' "$_dst")" != "$(mode_of "$1") $OWNER" ]
+}
+
+set_owner() { [ -n "$R" ] || chown root:root "$1"; }
+
+# Writes the state file atomically: status and the list of entries.
+write_state() {  # status files reenable
+    mkdir -p "$STATE_DIR" || { fail "cannot create $STATE_DIR"; return 1; }
+    {
+        echo "# OSES: files installed by oses-system-apply (do not edit)"
+        echo "version $V"
+        echo "status $1"
+        for _e in $2; do echo "file $_e"; done
+        for _e in $3; do echo "reenable $_e"; done
+    } > "$STATE.new" && sync "$STATE.new" && mv -f "$STATE.new" "$STATE" && sync "$STATE_DIR" ||
+        { rm -f "$STATE.new"; fail "cannot write $STATE"; return 1; }
+}
+
+# Copies the package file to a temporary name next to the target, checks it,
+# fsyncs it and renames it into place.
+install_one() {
+    _e=$1
+    _src=$(src_of "$_e")
+    _dst=$(dst_of "$_e")
+    _dir=${_dst%/*}
+    _tmp=$_dir/.${_dst##*/}.new
+    mkdir -p "$_dir" || { fail "cannot create $_dir"; return 1; }
+    rm -f "$_tmp"
+    if ! cp "$_src" "$_tmp" || ! chmod "$(mode_of "$_e")" "$_tmp" || ! set_owner "$_tmp"; then
+        rm -f "$_tmp"
+        fail "cannot write $_dst"
+        return 1
+    fi
+    case $_e in
+        helper:$SELF)
+            if ! _out=$(sh -n "$_tmp" 2>&1); then
+                rm -f "$_tmp"
+                fail "new $SELF has a syntax error, kept the old one: $_out"
+                return 1
+            fi
+            ;;
+        sudoers:*)
+            # The exact bytes that will be installed, owned by root, 0440.
+            if ! _out=$("$VISUDO" -cf "$_tmp" 2>&1); then
+                rm -f "$_tmp"
+                fail "sudoers.d/oses of $V fails visudo -c, kept the old $_dst: $(echo "$_out" | tr '\n' ' ')"
+                return 1
+            fi
+            ;;
+    esac
+    sync "$_tmp"
+    if [ "${_e%%:*}" = sudoers ]; then
+        install_sudoers "$_tmp" "$_dst" || return 1
+    else
+        mv -f "$_tmp" "$_dst" || { rm -f "$_tmp"; fail "cannot rename $_tmp to $_dst"; return 1; }
+    fi
+    log "installed $_dst"
+    INSTALLED="$INSTALLED $_e"
+    [ "$DELAY" = 0 ] || sleep "$DELAY"
+    return 0
+}
+
+# The file alone passed visudo; with the rest of the configuration it may not
+# (a duplicate alias in another file). Keep a backup under a name sudo ignores
+# (it contains a dot) until the whole configuration passed.
+install_sudoers() {
+    _bak=$SUDOERS_DIR/.oses.old
+    rm -f "$_bak"
+    if [ -f "$2" ]; then
+        cp -p "$2" "$_bak" && sync "$_bak" || { rm -f "$1" "$_bak"; fail "cannot back up $2"; return 1; }
+    fi
+    mv -f "$1" "$2" || { rm -f "$1" "$_bak"; fail "cannot rename $1 to $2"; return 1; }
+    if ! _out=$("$VISUDO" -c 2>&1); then
+        if [ -f "$_bak" ]; then mv -f "$_bak" "$2"; else rm -f "$2"; fi
+        sync "$SUDOERS_DIR"
+        fail "sudo configuration is invalid with sudoers.d/oses of $V, restored the old file: $(echo "$_out" | tr '\n' ' ')"
+        return 1
+    fi
+    rm -f "$_bak"
+    return 0
+}
+
+remove_one() {
+    _e=$1
+    _dst=$(dst_of "$_e")
+    case $_e in
+        unit:*)
+            "$SYSTEMCTL" stop --no-block "${_e#unit:}" 2>&1
+            "$SYSTEMCTL" disable --no-reload "${_e#unit:}" 2>&1
+            ;;
+    esac
+    if [ -e "$_dst" ] || [ -L "$_dst" ]; then
+        rm -f "$_dst" && log "removed $_dst" || fail "cannot remove $_dst"
+    fi
+    REMOVED="$REMOVED $_e"
+}
+
+# ---------------------------------------------------------------- source
+
+[ -n "$R" ] || [ "$(id -u)" = 0 ] || die "run as root"
+
+link=$(readlink "$SYS/current") || die "no $SYS/current: nothing to apply"
+case $link in
+    versions/*) V=${link#versions/} ;;
+    *) die "$SYS/current -> $link is not versions/<version>: nothing applied" ;;
+esac
+valid_version "$V" || die "invalid version name in $SYS/current -> $link: nothing applied"
+SRC=$SYS/versions/$V/system
+for d in "$SYS/versions" "$SYS/versions/$V" "$SRC"; do
+    [ -d "$d" ] && [ ! -L "$d" ] || die "$d is not a directory: nothing applied"
+done
+
+# ---------------------------------------------------------------- what the package has
+
+NEW=""    # entries to install
+SKIP=""   # entries present but not installable (not regular files)
+for f in "$SRC"/* "$SRC"/sudoers.d/* "$SRC"/modules-load.d/*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    rel=${f#"$SRC"/}
+    case $rel in
+        sudoers.d | modules-load.d) continue ;;
+        sudoers.d/oses) e=sudoers:oses ;;
+        modules-load.d/oses.conf) e=modload:oses.conf ;;
+        */*) log "ignored system/$rel (not a managed file)"; continue ;;
+        *.service) e=unit:$rel ;;
+        *) e=helper:$rel ;;
+    esac
+    if ! valid_entry "$e"; then
+        log "ignored system/$rel (not a managed file name)"
+        continue
+    fi
+    if [ -L "$f" ] || [ ! -f "$f" ]; then
+        fail "system/$rel of $V is not a regular file: not installed"
+        SKIP="$SKIP $e"
+        continue
+    fi
+    NEW="$NEW $e"
+done
+for e in $REQUIRED; do
+    has "$NEW" "$e" || { flush_notes; die "$SRC has no ${e#*:}: not a system package, nothing applied"; }
+done
+
+# ---------------------------------------------------------------- state of the last run
+
+OLD="" OLD_VERSION="" OLD_STATUS="" OLD_REENABLE=""
+if [ -f "$STATE" ]; then
+    while read -r key val; do
+        case $key in
+            version) OLD_VERSION=$val ;;
+            status) OLD_STATUS=$val ;;
+            file) valid_entry "$val" && OLD="$OLD $val" ;;
+            reenable) valid_entry "$val" && OLD_REENABLE="$OLD_REENABLE $val" ;;
+        esac
+    done < "$STATE"
+fi
+
+# Leftovers of a run that was cut off.
+rm -f "$UNIT_DIR"/.oses-*.new "$SBIN_DIR"/.oses-*.new "$SUDOERS_DIR/.oses.new" "$MODLOAD_DIR/.oses.conf.new" "$STATE.new"
+if [ -f "$SUDOERS_DIR/.oses.old" ]; then
+    # Cut off between the rename and the check of the whole configuration.
+    if "$VISUDO" -c > /dev/null 2>&1; then
+        rm -f "$SUDOERS_DIR/.oses.old"
+    else
+        mv -f "$SUDOERS_DIR/.oses.old" "$SUDOERS_DIR/oses"
+        fail "sudo configuration was invalid after an interrupted run: restored the previous sudoers.d/oses"
+    fi
+fi
+
+CHANGED=""
+for e in $NEW; do
+    differs "$e" && CHANGED="$CHANGED $e"
+done
+OBSOLETE=""
+for e in $OLD; do
+    has "$NEW $SKIP" "$e" || OBSOLETE="$OBSOLETE $e"
+done
+
+if [ -z "$CHANGED" ] && [ -z "$OBSOLETE" ] && [ -z "$SKIP" ] &&
+    [ "$OLD_VERSION" = "$V" ] && [ "$OLD_STATUS" = complete ]; then
+    log "system files match $V"
+    exit 0
+fi
+
+# Units whose [Install] section changes: their enable symlinks must be redone
+# (reenable), also after a cut-off run (saved in the state).
+REENABLE=""
+for e in $OLD_REENABLE; do
+    has "$NEW" "$e" && REENABLE="$REENABLE $e"
+done
+NEWLY=""  # not installed before this run
+for e in $CHANGED; do
+    dst=$(dst_of "$e")
+    [ -f "$dst" ] || NEWLY="$NEWLY $e"
+    case $e in
+        unit:*)
+            if [ -f "$dst" ] && [ "$(install_section "$dst")" != "$(install_section "$(src_of "$e")")" ]; then
+                has "$REENABLE" "$e" || REENABLE="$REENABLE $e"
+            fi
+            ;;
+    esac
+done
+
+ALL="$NEW"
+for e in $OLD $SKIP; do has "$ALL" "$e" || ALL="$ALL $e"; done
+log "applying $V (was ${OLD_VERSION:-none}, ${OLD_STATUS:-no state}): changed:${CHANGED:- none}; obsolete:${OBSOLETE:- none}"
+write_state partial "$ALL" "$REENABLE" || { flush_notes; exit 1; }
+
+# ---------------------------------------------------------------- install
+
+INSTALLED="" REMOVED=""
+for kind in sudoers modload helper unit; do
+    for e in $CHANGED; do
+        [ "${e%%:*}" = "$kind" ] && [ "$e" != "helper:$SELF" ] || continue
+        install_one "$e"
+    done
+done
+has "$CHANGED" "helper:$SELF" && install_one "helper:$SELF"
+
+for e in $OBSOLETE; do
+    has "$CORE" "$e" && { fail "refusing to remove ${e#*:}"; continue; }
+    remove_one "$e"
+done
+sync "$UNIT_DIR" "$SBIN_DIR" 2> /dev/null
+[ -d "$SUDOERS_DIR" ] && sync "$SUDOERS_DIR"
+[ -d "$MODLOAD_DIR" ] && sync "$MODLOAD_DIR"
+
+# ---------------------------------------------------------------- systemd
+
+ENABLE="" DISABLE="" REEN="" START="" RESTART=""
+CHANGED_HELPERS=""
+for e in $INSTALLED; do
+    case $e in helper:*) CHANGED_HELPERS="$CHANGED_HELPERS ${e#helper:}" ;; esac
+done
+for e in $NEW; do
+    case $e in unit:*) ;; *) continue ;; esac
+    u=${e#unit:}
+    src=$(src_of "$e")
+    if [ -n "$(install_section "$src")" ]; then
+        if has "$REENABLE" "$e"; then REEN="$REEN $u"; else ENABLE="$ENABLE $u"; fi
+    else
+        # No [Install]: started by other units (OnFailure=, Wants=). Disable
+        # only if an earlier version enabled it.
+        has "$REENABLE" "$e" && DISABLE="$DISABLE $u"
+        continue
+    fi
+    has "$CORE" "$e" && continue
+    if has "$NEWLY" "$e"; then
+        has "$INSTALLED" "$e" && START="$START $u"
+        continue
+    fi
+    restart=0
+    has "$INSTALLED" "$e" && restart=1
+    for h in $CHANGED_HELPERS; do
+        grep -Eq "/usr/local/sbin/$h([^a-z0-9-]|\$)" "$src" && restart=1
+    done
+    [ "$restart" = 1 ] && RESTART="$RESTART $u"
+done
+# Unit files changed or removed, or the last run did not finish: enable state
+# from the files on disk, then one daemon-reload for all of it (~4 s on the
+# Zero 2 W; each enable/disable would reload on its own). Only helpers,
+# sudoers or modules-load changed: systemd needs nothing.
+UNITS_TOUCHED=0
+[ "$OLD_STATUS" = complete ] || UNITS_TOUCHED=1
+for e in $CHANGED $OBSOLETE $REENABLE; do
+    case $e in unit:*) UNITS_TOUCHED=1 ;; esac
+done
+# shellcheck disable=SC2086
+if [ "$UNITS_TOUCHED" = 1 ]; then
+    [ -z "$DISABLE" ] || "$SYSTEMCTL" disable --no-reload $DISABLE 2>&1 || fail "systemctl disable$DISABLE failed"
+    [ -z "$REEN" ] || "$SYSTEMCTL" reenable --no-reload $REEN 2>&1 || fail "systemctl reenable$REEN failed"
+    [ -z "$ENABLE" ] || "$SYSTEMCTL" enable --no-reload $ENABLE 2>&1 || fail "systemctl enable$ENABLE failed"
+    "$SYSTEMCTL" daemon-reload || fail "systemctl daemon-reload failed"
+fi
+# shellcheck disable=SC2086
+{
+    [ -z "$RESTART" ] || { log "restarting$RESTART"; "$SYSTEMCTL" try-restart --no-block $RESTART 2>&1; }
+    [ -z "$START" ] || { log "starting$START"; "$SYSTEMCTL" start --no-block $START 2>&1; }
+}
+if has "$INSTALLED" modload:oses.conf; then
+    "$SYSTEMCTL" restart --no-block systemd-modules-load.service 2>&1
+fi
+
+# ---------------------------------------------------------------- done
+
+FILES="$NEW"
+for e in $SKIP; do has "$OLD" "$e" && FILES="$FILES $e"; done
+for e in $OBSOLETE; do has "$REMOVED" "$e" || FILES="$FILES $e"; done
+if [ "$FAILED" = 0 ]; then
+    write_state complete "$FILES" ""
+    note "applied system files of $V:${INSTALLED:+ installed$INSTALLED;}${REMOVED:+ removed$REMOVED;} done"
+    log "system files match $V"
+else
+    write_state failed "$FILES" "$REENABLE"
+    note "system files of $V applied with errors (see above)"
+    log "system files of $V applied with errors"
+fi
+flush_notes
+
+# A new version of this script: run it, so its rules apply right away.
+if [ "$FAILED" = 0 ] && has "$INSTALLED" "helper:$SELF" && [ -z "${OSES_APPLY_REEXEC:-}" ]; then
+    log "running the new $SELF"
+    OSES_APPLY_REEXEC=1 exec "$SBIN_DIR/$SELF"
+fi
+exit "$FAILED"

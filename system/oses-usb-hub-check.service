@@ -1,6 +1,8 @@
 [Unit]
 Description=OSES: reset the internal USB hub if its devices failed to enumerate
 After=systemd-udevd.service
+# Start from the files of the current system version.
+After=oses-system-apply.service
 Wants=systemd-udevd.service
 
 [Service]
