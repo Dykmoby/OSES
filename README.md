@@ -12,14 +12,15 @@
 | `src/Oses.Sdk` | Необязательная библиотека для игр на C#: папка сохранений, SIGTERM, клиент демона статуса, пути | есть, есть тесты |
 | `native/statusd` | Демон статуса на C: время, Wi-Fi, заряд (MAX17048, если есть), комбинация «домой» (Start+Select 1,5 с) | работает на консоли, RSS ~1,4 МБ |
 | `native/supervisor` | Супервизор на C: «оболочка → игра → оболочка», откат после неудачного обновления, владеет tty1 | работает на консоли, RSS ~1,3 МБ |
-| `native/tests` | Тесты C-частей (`make test` на консоли), виртуальный геймпад `uinput-pad` и `pad-fifo.sh` | 18 из 18 проходят |
+| `native/tests` | Тесты C-частей и `oses-system-apply` (`make test` на консоли, `make test-nohw` в CI), виртуальный геймпад `uinput-pad` и `pad-fifo.sh` | проходят |
 | `system/` | Юниты systemd, sudoers, `oses-rollback`, `oses-supervisor-post`, раскладка SDL по умолчанию | стоят на консоли |
+| `system/oses-system-apply` | Ставит юниты, помощники, sudoers и modules-load из версии `current` (при загрузке, после OTA и отката), проверяет sudoers через `visudo` | стоит на консоли |
 | `system/oses-usb-hub-check`, `-watch` | Сброс внутреннего USB-хаба, если тач или геймпад не определились или пропали | стоят на консоли |
 | `system/oses-wifi-ht-fix` | При загрузке заставляет драйвер Wi-Fi объявить 802.11n. Без этого ядро 6.18 рвёт связь каждые ~61 с (см. комментарий в скрипте) | стоит на консоли |
 | `scripts/` | Сборка raylib, пакета системы, установка на консоль, запуск оболочки на ПК | есть |
 | `.github/workflows/release.yml` | Выпуск в GitHub Releases по тегу `v*` | написан, ещё не запускался |
 
-На консоли сейчас стоит 0.1.4. От включения до меню ~31 с после старта ядра (оболочка запускается через 24 с,
+На консоли сейчас стоит 0.1.6-rc.8. От включения до меню ~31 с после старта ядра (оболочка запускается через 24 с,
 первый кадр ещё через 6,5 с). Выход из игры в меню по «домой» — ~4 с.
 
 ## Сборка и установка
@@ -34,10 +35,12 @@ scripts/deploy-system.sh pi@<ip> out/oses-system-0.1.5-linux-arm64.tar.gz --star
 
 `build-system.sh` публикует оболочку на ПК, а C-части собирает и пакет упаковывает на консоли (там gcc).
 `deploy-system.sh` ставит пакет так же, как OTA (`/data/system/versions/<v>`, `current`, `previous`, `pending`),
-и запускает из пакета `install-system.sh`: юниты, sudoers, i2c-dev. Без `--start` новая версия заработает после
-перезагрузки.
+и запускает из пакета `install-system.sh`, то есть `oses-system-apply`: юниты, помощники, sudoers, i2c-dev. Без
+`--start` новая версия заработает после перезагрузки.
 
-OTA меняет только `/data/system/current`. Если поменялись юниты или sudoers, нужен `deploy-system.sh`.
+Юниты, помощники и sudoers доходят до консоли и через OTA: `oses-system-apply.service` ставит их из версии `current`
+при загрузке и при каждом перезапуске супервизора и демона (после обновления и после отката). Подробно — в
+`docs/stage2-spec.md`, раздел «Системные файлы».
 
 ## Проверка на консоли
 
@@ -48,7 +51,8 @@ OTA меняет только `/data/system/current`. Если поменяли�
   появляется новое устройство ввода. Настоящий геймпад не трогать в обход ядра (pyusb, libusb, EVIOCGRAB).
 - OTA с ПК: положить пакет и `manifest.json` в папку, `python -m http.server 8765 --bind <IP ПК>`, в
   `/data/config/system.json` указать `"updateUrl": "http://<IP ПК>:8765/manifest.json"`, в оболочке △ → систему → ✕.
-- Журнал: `journalctl -u oses-supervisor -u oses-statusd`. Откаты пишутся в `/data/system/rollback.log`.
+- Журнал: `journalctl -u oses-supervisor -u oses-statusd -u oses-system-apply`. Откаты пишутся в
+  `/data/system/rollback.log`, установка системных файлов — в `/data/system/apply.log`.
 - Если остановить супервизор (`sudo systemctl stop oses-supervisor`), на tty1 вернётся приглашение входа.
 
 На ПК оболочка запускается в окне: `scripts/run-shell-pc.ps1`.
