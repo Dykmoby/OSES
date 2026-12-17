@@ -176,6 +176,15 @@ jobs:
             out/release/manifest.json
           if-no-files-found: error
 
+      - name: Символы NativeAOT
+        # Oses.Shell.dbg в пакет не идёт (pack-system.sh), но нужен, чтобы разобрать стек падения с консоли.
+        if: steps.ver.outputs.aot == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: oses-shell-symbols-${{ steps.ver.outputs.version }}
+          path: out/shell-publish/Oses.Shell.dbg
+          if-no-files-found: warn
+
       - name: GitHub Release
         if: steps.ver.outputs.publish == 'true'
         env:

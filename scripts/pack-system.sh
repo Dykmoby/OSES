@@ -64,7 +64,8 @@ cp -r "$SHELL_DIR" "$STAGE/shell"
 # Шрифты — в share/fonts (оболочка ищет их в <exe>/assets/fonts, потом в ../share/fonts).
 mv "$STAGE/shell/assets/fonts/"* "$STAGE/share/fonts/"
 rm -rf "$STAGE/shell/assets"
-rm -f "$STAGE/shell/"*.pdb
+# *.dbg — символы NativeAOT (~14 МБ), на консоли не нужны; workflow выкладывает их отдельным артефактом.
+rm -f "$STAGE/shell/"*.pdb "$STAGE/shell/"*.dbg
 cp "$RAYLIB_INFO" "$STAGE/share/raylib-BUILD-INFO.txt"
 [[ -f "$ROOT/system/gamecontrollerdb.txt" ]] && cp "$ROOT/system/gamecontrollerdb.txt" "$STAGE/share/gamecontrollerdb.txt"
 cp -r "$ROOT/system" "$STAGE/system"
