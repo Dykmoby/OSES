@@ -43,8 +43,24 @@ public class PackageCatalogTests
 
         Assert.NotNull(system);
         Assert.Null(system.CurrentVersion);
-        Assert.Null(system.UpdateUrl);
+        Assert.Equal(PackageCatalog.DefaultSystemUpdateUrl, system.UpdateUrl);
         Assert.False(system.Pending);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{"language":"ru"}""")]
+    [InlineData("""{"updateUrl":null}""")]
+    [InlineData("""{"updateUrl":"  "}""")]
+    [InlineData("""{"updateUrl":"https://github.com/<owner>/oses/releases/latest/download/manifest.json"}""")]
+    public void SystemUpdateUrlFallsBackToDefault(string? config)
+    {
+        using var data = new TempData();
+        Directory.CreateDirectory(data.System);
+        if (config != null)
+            data.WriteConfig(config);
+
+        Assert.Equal(PackageCatalog.DefaultSystemUpdateUrl, PackageCatalog.LoadSystem(data.Dir)!.UpdateUrl);
     }
 
     [Fact]

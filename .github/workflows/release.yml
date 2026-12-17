@@ -1,5 +1,5 @@
 # Выпуск системы OSES: тег v* -> GitHub Release с oses-system-<v>-linux-arm64.tar.gz и manifest.json.
-# OTA консоли берёт https://github.com/<owner>/oses/releases/latest/download/manifest.json, поэтому
+# OTA консоли берёт https://github.com/Dykmoby/OSES/releases/latest/download/manifest.json, поэтому
 #   - в манифесте url относительный (имя архива), он раскрывается в .../releases/latest/download/<архив>;
 #   - теги с «-» (0.2.0-rc.1) публикуются как prerelease и не становятся "latest", OTA их не видит.
 #

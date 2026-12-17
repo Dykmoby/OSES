@@ -194,11 +194,16 @@ apply (загрузка, выход 10, `oses-rollback`, `deploy --start`), и �
 ## `/data/config/system.json`
 
 ```json
-{ "updateUrl": "https://github.com/<owner>/oses/releases/latest/download/manifest.json",
+{ "updateUrl": "https://github.com/Dykmoby/OSES/releases/latest/download/manifest.json",
   "language": "ru", "volume": 80 }
 ```
 
 Неизвестные поля сохранять как есть. Нет файла — значения по умолчанию.
+
+`updateUrl` системы по умолчанию — `https://github.com/Dykmoby/OSES/releases/latest/download/manifest.json`
+(`PackageCatalog.DefaultSystemUpdateUrl`). Он же берётся, если ключа нет, значение пустое или `null`, файл не читается
+или в адресе осталась заглушка `<owner>` из старой версии этого документа: так консоль с заглушкой получает настоящий
+адрес без правки конфига. Зеркало — любой другой адрес в `updateUrl`.
 
 ## Демон статуса `oses-statusd` (C)
 
@@ -334,5 +339,5 @@ apply (загрузка, выход 10, `oses-rollback`, `deploy --start`), и �
 - Раскладка пакета живёт в `scripts/pack-system.sh`, рецепт raylib — в `scripts/raylib-build-local.sh`; оба зовут и
   `build-system.sh`/`build-raylib.sh` (консоль), и workflow.
 - Релиз: GitHub Actions (`.github/workflows/release.yml`, тег `v*`) — раннер `ubuntu-24.04-arm` (glibc 2.39 <= 2.41 консоли),
-  NativeAOT, публикация в GitHub Releases; теги с `-` — prerelease, не попадают в `releases/latest`. Репозиторий на
-  GitHub ещё не создан — workflow только пишется, не запускается.
+  NativeAOT, публикация в GitHub Releases; теги с `-` — prerelease, не попадают в `releases/latest`. Репозиторий —
+  https://github.com/Dykmoby/OSES (публичный).

@@ -51,6 +51,7 @@ scripts/deploy-system.sh pi@<ip> out/oses-system-0.1.5-linux-arm64.tar.gz --star
   появляется новое устройство ввода. Настоящий геймпад не трогать в обход ядра (pyusb, libusb, EVIOCGRAB).
 - OTA с ПК: положить пакет и `manifest.json` в папку, `python -m http.server 8765 --bind <IP ПК>`, в
   `/data/config/system.json` указать `"updateUrl": "http://<IP ПК>:8765/manifest.json"`, в оболочке △ → систему → ✕.
+  Без `updateUrl` система обновляется из GitHub Releases этого репозитория.
 - Журнал: `journalctl -u oses-supervisor -u oses-statusd -u oses-system-apply`. Откаты пишутся в
   `/data/system/rollback.log`, установка системных файлов — в `/data/system/apply.log`.
 - Если остановить супервизор (`sudo systemctl stop oses-supervisor`), на tty1 вернётся приглашение входа.

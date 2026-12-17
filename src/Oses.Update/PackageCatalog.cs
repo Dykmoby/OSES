@@ -9,12 +9,18 @@ public static partial class PackageCatalog
 {
     public const string SystemId = "oses-system";
 
+    /// <summary>
+    /// Where the system looks for updates unless <c>config/system.json</c> names another <c>updateUrl</c> (a mirror).
+    /// </summary>
+    public const string DefaultSystemUpdateUrl = "https://github.com/Dykmoby/OSES/releases/latest/download/manifest.json";
+
     [GeneratedRegex("^[a-z0-9-]+$")]
     private static partial Regex IdPattern();
 
     /// <summary>
     /// <c>/data/system</c>: version from <c>current/version</c> (else from the <c>current</c> link name),
-    /// <c>UpdateUrl</c> from <c>config/system.json</c>. Null when there is no system directory at all.
+    /// <c>UpdateUrl</c> from <c>config/system.json</c>, else <see cref="DefaultSystemUpdateUrl"/>.
+    /// Null when there is no system directory at all.
     /// </summary>
     public static InstalledPackage? LoadSystem(string? dataDir = null)
     {
@@ -127,19 +133,25 @@ public static partial class PackageCatalog
         !Path.IsPathRooted(path) && !path.StartsWith('/') && !path.StartsWith('\\') &&
         !path.Split('/', '\\').Contains("..");
 
-    private static string? ReadSystemUpdateUrl(string dataDir)
+    /// <summary>
+    /// <c>updateUrl</c> from <c>config/system.json</c>. No file, no key, an empty or unreadable value, or the old
+    /// placeholder with <c>&lt;owner&gt;</c> from the spec all mean the built-in default.
+    /// </summary>
+    private static string ReadSystemUpdateUrl(string dataDir)
     {
         try
         {
             string path = Path.Combine(dataDir, "config", "system.json");
             if (!File.Exists(path))
-                return null;
-            SystemConfigDto? config = JsonSerializer.Deserialize(File.ReadAllText(path), UpdateJsonContext.Default.SystemConfigDto);
-            return string.IsNullOrWhiteSpace(config?.UpdateUrl) ? null : config.UpdateUrl;
+                return DefaultSystemUpdateUrl;
+            string? url = JsonSerializer.Deserialize(File.ReadAllText(path), UpdateJsonContext.Default.SystemConfigDto)?.UpdateUrl;
+            if (string.IsNullOrWhiteSpace(url) || url.Contains("<owner>", StringComparison.Ordinal))
+                return DefaultSystemUpdateUrl;
+            return url;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            return null;
+            return DefaultSystemUpdateUrl;
         }
     }
 }
