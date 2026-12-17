@@ -1,0 +1,13 @@
+[Unit]
+Description=OSES: reset the internal USB hub if its devices failed to enumerate
+After=systemd-udevd.service
+Wants=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oses-usb-hub-check
+RemainAfterExit=yes
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

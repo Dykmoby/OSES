@@ -1,0 +1,60 @@
+#!/bin/sh
+# OSES: reset the internal USB hub if the devices behind it failed to enumerate.
+# The Genesys hub (05e3:0608) sometimes comes up stuck after a power blip:
+# every device behind it fails with "error -71". A USB bus reset revives it.
+
+HUB=05e3:0608
+TOUCH=1a86:e5e3      # screen touch controller, always connected
+PAD=054c:0268        # GP2040-CE in PS3 mode, always connected
+PAD_CONFIG=cafe:      # GP2040-CE in web config mode (cafe:40xx)
+MAX_RESETS=3
+SETTLE=8             # seconds to let devices enumerate after a reset
+
+log() { echo "oses-usb-hub-check: $*"; }
+
+present() { lsusb -d "$1" >/dev/null 2>&1; }
+pad_present() { present "$PAD" || present "$PAD_CONFIG"; }
+
+# Number of USB enumeration errors in the kernel log so far.
+errors() { dmesg | grep -cE 'usb 1-1\.[0-9].*error -7[01]|unable to enumerate|probe with driver usbhid failed'; }
+
+healthy() {  # $1 = error count before this attempt
+    present "$TOUCH" && pad_present && [ "$(errors)" -le "$1" ]
+}
+
+# Wait for the hub itself (up to 20 s).
+i=0
+while ! present "$HUB"; do
+    i=$((i + 1))
+    [ "$i" -ge 20 ] && { log "hub $HUB not found, nothing to do"; exit 0; }
+    sleep 1
+done
+
+# Give the devices behind it time to enumerate (up to 15 s).
+i=0
+while ! { present "$TOUCH" && pad_present; } && [ "$i" -lt 15 ]; do
+    i=$((i + 1)); sleep 1
+done
+sleep 2
+
+if healthy 0; then
+    log "all devices up, no errors"
+    exit 0
+fi
+
+n=1
+while [ "$n" -le "$MAX_RESETS" ]; do
+    before=$(errors)
+    log "devices missing or errors seen, resetting hub (attempt $n/$MAX_RESETS)"
+    usbreset "$HUB" || log "usbreset failed"
+    sleep "$SETTLE"
+    if healthy "$before"; then
+        log "hub recovered after $n reset(s)"
+        exit 0
+    fi
+    n=$((n + 1))
+done
+
+log "hub still failing after $MAX_RESETS resets"
+lsusb
+exit 1

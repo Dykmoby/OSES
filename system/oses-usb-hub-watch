@@ -1,0 +1,135 @@
+#!/bin/bash
+# OSES: watch the internal USB hub and reset it when the devices behind it fail.
+#
+# The Genesys hub (05e3:0608) sometimes gets stuck: every device behind it then
+# fails with "error -71" and nothing on it works again until the hub is reset.
+# This happens at boot (handled first by oses-usb-hub-check), after a jolt, and
+# after hot-plugging a device on it. A USB bus reset (usbreset) revives it.
+#
+# Fault = the kernel gave up on a device ("unable to enumerate USB device") or
+# the touch controller or the pad is missing for MISSING_GRACE seconds.
+# Unplugging a device is not a fault. Repeated failed resets back off.
+
+HUB=05e3:0608
+TOUCH=1a86:e5e3            # screen touch controller, always connected
+PAD=054c:0268              # GP2040-CE in PS3 mode, always connected
+PAD_CONFIG_VENDOR=cafe     # GP2040-CE in web config mode (cafe:40xx)
+HUB_PORTS=/sys/bus/usb/devices/1-1.[0-9]
+CHECK_EVERY=5              # seconds between device checks
+MISSING_GRACE=10           # a device may be missing this long (mode switch, replug)
+SETTLE=10                  # after a reset, ignore kernel messages this long
+BACKOFF=(0 10 30 60 120 300)  # wait before reset n+1 while resets keep failing
+HEALTHY_RESET=60           # healthy this long -> forget earlier failed resets
+
+log() { echo "$*"; }
+
+# Fills $present with "vvvv:pppp " for every device on the hub ports.
+scan() {
+    present=" "
+    local d v p
+    for d in $HUB_PORTS; do
+        [ -r "$d/idVendor" ] || continue
+        read -r v < "$d/idVendor" 2>/dev/null || continue
+        read -r p < "$d/idProduct" 2>/dev/null || continue
+        present+="$v:$p "
+    done
+}
+
+has() { [[ $present == *" $1 "* ]]; }
+pad_present() { has "$PAD" || [[ $present == *" $PAD_CONFIG_VENDOR:"* ]]; }
+hub_present() {
+    local v p
+    read -r v < /sys/bus/usb/devices/1-1/idVendor 2>/dev/null || return 1
+    read -r p < /sys/bus/usb/devices/1-1/idProduct 2>/dev/null || return 1
+    [ "$v:$p" = "$HUB" ]
+}
+
+ignore_until=0      # epoch seconds; kernel messages before this are ignored
+enum_failed=""      # last "unable to enumerate" line seen, empty if none
+missing_since=0     # epoch seconds when touch or pad went missing, 0 = all there
+failed_resets=0     # resets in a row that did not bring the hub back
+last_reset=0
+healthy_since=$(printf "%(%s)T" -1)
+last_check=0
+
+do_reset() {  # $1 = reason
+    local now=$1
+    shift
+    log "fault: $*; resetting hub (reset $((failed_resets + 1)) in a row)"
+    log "devices before reset:${present% }"
+    usbreset "$HUB" >/dev/null 2>&1 || log "usbreset failed"
+    last_reset=$(printf "%(%s)T" -1)
+    ignore_until=$((last_reset + SETTLE))
+    failed_resets=$((failed_resets + 1))
+    enum_failed=""
+    missing_since=0
+}
+
+check() {
+    local now=$1
+    if ! hub_present; then
+        return   # the hub itself is gone: nothing a hub reset can do
+    fi
+    (( now < ignore_until )) && return
+    scan
+    local missing=""
+    has "$TOUCH" || missing+=" touch"
+    pad_present || missing+=" pad"
+    if [ -n "$missing" ]; then
+        (( missing_since == 0 )) && missing_since=$now
+    else
+        missing_since=0
+    fi
+
+    local reason=""
+    if [ -n "$enum_failed" ]; then
+        reason="kernel: $enum_failed"
+    elif (( missing_since > 0 && now - missing_since >= MISSING_GRACE )); then
+        reason="missing for $((now - missing_since)) s:$missing"
+    fi
+
+    if [ -z "$reason" ]; then
+        if (( failed_resets > 0 && missing_since == 0 )); then
+            if (( healthy_since == 0 )); then
+                healthy_since=$now
+                log "hub recovered after $failed_resets reset(s):${present% }"
+            elif (( now - healthy_since >= HEALTHY_RESET )); then
+                failed_resets=0
+            fi
+        fi
+        return
+    fi
+
+    healthy_since=0
+    local i=$failed_resets
+    (( i >= ${#BACKOFF[@]} )) && i=$((${#BACKOFF[@]} - 1))
+    local wait=${BACKOFF[$i]}
+    if (( now - last_reset < SETTLE + wait )); then
+        return   # backing off; the fault stays recorded
+    fi
+    do_reset "$now" "$reason"
+}
+
+log "watching hub $HUB (touch $TOUCH, pad $PAD)"
+
+# Kernel messages as "<epoch>.<usec> <host> kernel: <text>", new ones only.
+while :; do
+    if IFS= read -r -t "$CHECK_EVERY" line; then
+        case $line in
+            *"usb 1-1-port"*"unable to enumerate USB device"*)
+                ts=${line%%.*}
+                if [[ $ts =~ ^[0-9]+$ ]] && (( ts >= ignore_until )); then
+                    enum_failed=${line#* kernel: }
+                fi
+                ;;
+        esac
+    elif (( $? <= 128 )); then
+        log "kernel log stream ended"
+        exit 1   # systemd restarts us
+    fi
+    now=$(printf '%(%s)T' -1)
+    if (( now - last_check >= CHECK_EVERY )); then
+        last_check=$now
+        check "$now"
+    fi
+done < <(exec journalctl -k -f -n 0 -o short-unix)
