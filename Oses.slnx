@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Oses.Sdk/Oses.Sdk.csproj" />
+    <Project Path="src/Oses.Shell/Oses.Shell.csproj" />
     <Project Path="src/Oses.Update/Oses.Update.csproj" />
   </Folder>
   <Folder Name="/tests/">

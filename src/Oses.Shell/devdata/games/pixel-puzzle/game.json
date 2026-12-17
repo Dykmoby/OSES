@@ -1,0 +1,2 @@
+{ "id": "pixel-puzzle", "name": "Пиксельные пазлы", "version": "0.9.3",
+  "exec": "run.sh", "icon": "icon.png", "updateUrl": null }

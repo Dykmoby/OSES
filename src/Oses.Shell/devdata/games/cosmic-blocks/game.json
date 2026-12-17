@@ -1,0 +1,2 @@
+{ "id": "cosmic-blocks", "name": "Космические блоки", "version": "2.0.1",
+  "exec": "run.sh", "updateUrl": "http://127.0.0.1:8765/broken/manifest.json" }

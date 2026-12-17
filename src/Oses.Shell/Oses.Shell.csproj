@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Oses.Shell</RootNamespace>
+    <AssemblyName>Oses.Shell</AssemblyName>
+    <Version>0.1.0</Version>
+
+    <!-- Trim/AOT: no reflection anywhere (JSON goes through ShellJsonContext). -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <!-- 512 MB console: no background GC thread, no PGO instrumentation tier (ReadyToRun code is used as is). -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Raylib-cs" Version="8.1.0" />
+    <ProjectReference Include="..\Oses.Sdk\Oses.Sdk.csproj" />
+    <ProjectReference Include="..\Oses.Update\Oses.Update.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="assets\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Remove="devdata\**" />
+  </ItemGroup>
+
+  <!--
+    linux-arm64: the NuGet package has no native raylib for this RID. The console needs raylib 6.0 built with
+    PLATFORM_DRM (GLES2, no X11); scripts/build-raylib.sh puts it into oses/.cache/raylib-6.0-drm-arm64/.
+    It is copied next to the binary so NativeLibrary probing ("raylib" -> libraylib.so) finds it.
+  -->
+  <PropertyGroup>
+    <OsesRaylibDrmDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '.cache', 'raylib-6.0-drm-arm64'))</OsesRaylibDrmDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-arm64' And Exists('$(OsesRaylibDrmDir)libraylib.so')">
+    <None Include="$(OsesRaylibDrmDir)libraylib.so" Link="libraylib.so" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- Debugger/diagnostics parts of the runtime that the console never uses (~10 MB of 36). -->
+  <Target Name="OsesTrimRuntimeExtras" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'linux-arm64'">
+    <Delete Files="$(PublishDir)createdump;$(PublishDir)libclrgc.so;$(PublishDir)libclrgcexp.so;$(PublishDir)libmscordbi.so;$(PublishDir)libmscordaccore.so;$(PublishDir)libcoreclrtraceptprovider.so" />
+  </Target>
+  <Target Name="OsesWarnNoDrmRaylib" BeforeTargets="Build"
+          Condition="'$(RuntimeIdentifier)' == 'linux-arm64' And !Exists('$(OsesRaylibDrmDir)libraylib.so')">
+    <Warning Text="DRM libraylib.so not found in $(OsesRaylibDrmDir): the linux-arm64 build will not start on the console until it is placed next to Oses.Shell (scripts/build-raylib.sh)." />
+  </Target>
+
+</Project>

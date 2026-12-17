@@ -1,0 +1,489 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Oses.Sdk;
+using Oses.Shell.Input;
+using Oses.Shell.Screens;
+using Oses.Shell.Services;
+using Oses.Shell.Ui;
+using Raylib_cs;
+
+namespace Oses.Shell;
+
+/// <summary>
+/// Main loop, screen stack and the shared bars. The loop redraws only when something changed: input, a status
+/// change, a finished background task or an animation. Otherwise it sleeps and only polls input (~50 Hz), so the
+/// shell costs next to nothing while idle on battery.
+/// </summary>
+internal sealed class App : IDisposable
+{
+    /// <summary>Exit codes understood by the supervisor (docs/stage2-spec.md).</summary>
+    public const int ExitNormal = 0, ExitRestartSystem = 10, ExitPoweredOff = 11;
+
+    private const int IdleSleepMs = 20;
+    private const double AnimationFrameInterval = 1.0 / 30;
+
+    private readonly ShellOptions _options;
+    private readonly List<Screen> _stack = [];
+    private readonly InputReader _input = new();
+    private readonly List<(Rectangle Rect, Act Action)> _hintRects = [];
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private ScriptRunner? _script;
+
+    private bool _dirty = true;
+    private int? _exitCode;
+    private int _exitAfterFrames = -1;
+    private double _lastDraw = -1;
+    private int _statusRevision = -1;
+    private string? _toast;
+    private double _toastUntil;
+    private bool _firstFrameLogged;
+    private string? _pendingShot;
+    private double _shotCheckedAt = double.NegativeInfinity;
+    private readonly MainThreadContext _sync = new();
+    private volatile bool _terminate;
+
+    /// <summary>Exit code when the supervisor stops the shell with SIGTERM (128 + 15).</summary>
+    public const int ExitTerminated = 143;
+
+    public readonly SystemCommands Sys;
+    public readonly StatusService Status;
+    public readonly UpdateState Updates;
+    public readonly bool FakeUpdates;
+
+    public App(ShellOptions options)
+    {
+        _options = options;
+        Sys = SystemCommands.Create(options.FakeSystem);
+        Status = new StatusService(Sys);
+        FakeUpdates = options.FakeUpdates;
+        Updates = new UpdateState(options.FakeUpdates ? new FakeUpdateBackend() : new RealUpdateBackend());
+        if (options.Script != null) _script = new ScriptRunner(options.Script);
+    }
+
+    public double Now => _clock.Elapsed.TotalSeconds;
+    public Screen Top => _stack[^1];
+
+    public void Invalidate() => _dirty = true;
+
+    public void Push(Screen s)
+    {
+        s.App = this;
+        _stack.Add(s);
+        s.OnOpen();
+        _dirty = true;
+    }
+
+    public void Pop(Screen s)
+    {
+        int i = _stack.IndexOf(s);
+        if (i < 0) return;
+        _stack.RemoveAt(i);
+        s.OnClose();
+        if (_stack.Count > 0 && i == _stack.Count) _stack[^1].OnResume();
+        _dirty = true;
+    }
+
+    public void Replace(Screen old, Screen next)
+    {
+        Pop(old);
+        Push(next);
+    }
+
+    /// <summary>Finish the loop after one more frame (so a "Запуск…" or "Выключение…" picture stays on screen).</summary>
+    public void Exit(int code)
+    {
+        _exitCode = code;
+        _exitAfterFrames = 2;
+        _dirty = true;
+    }
+
+    public void Toast(string text, double seconds = 3)
+    {
+        _toast = text;
+        _toastUntil = Now + seconds;
+        _dirty = true;
+    }
+
+    public int Run()
+    {
+        // Warnings only with --verbose: raylib DRM prints the same harmless ones on every start (card probing,
+        // GetCurrentMonitor/SetWindowPosition not implemented), which would fill the journal.
+        Raylib.SetTraceLogLevel(_options.Verbose ? TraceLogLevel.Info : TraceLogLevel.Error);
+        Raylib.SetConfigFlags(GamepadLayout.IsDrm ? 0 : ConfigFlags.VSyncHint);
+        Raylib.InitWindow(Theme.Width, Theme.Height, "OSES");
+        Raylib.SetExitKey(KeyboardKey.Null);
+        Raylib.SetTargetFPS(60);
+        if (GamepadLayout.IsDrm) Raylib.HideCursor();
+        Log.Info($"window ready at {Now * 1000:0} ms (since App created)");
+
+        Fonts.Load();
+        Log.Info($"fonts loaded at {Now * 1000:0} ms");
+        // SDL mappings matter only for raylib desktop (GLFW); on DRM SetGamepadMappings is a stub.
+        if (!GamepadLayout.IsDrm && OsesPaths.GamepadMappingsPath is { } mappings)
+        {
+            try { Raylib.SetGamepadMappings(File.ReadAllText(mappings)); }
+            catch (IOException ex) { Log.Warn($"gamepad mappings: {ex.Message}"); }
+        }
+
+        SynchronizationContext.SetSynchronizationContext(_sync);
+        // SIGTERM (service stop): leave the loop so CloseWindow releases DRM and restores the console cleanly.
+        using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; _terminate = true; });
+        Push(new MainScreen());
+
+        int tick = 0;
+        while (true)
+        {
+            if (_terminate) { _exitCode = ExitTerminated; break; }
+            if (GamepadLayout.IsDrm && InputDevicesChangedAndSettled(Now) && CanRestartForInput)
+            {
+                // raylib DRM scans input devices only in InitWindow: after a USB hub reset the pad/touch are gone
+                // (or buttons stay "held"). Exit 0 without "launch": the supervisor restarts the shell at once.
+                Log.Warn("input devices changed, restarting the shell");
+                _exitCode = ExitNormal;
+                break;
+            }
+            if (!GamepadLayout.IsDrm && Raylib.WindowShouldClose()) { _exitCode ??= ExitNormal; break; }
+            double now = Now;
+            tick++;
+
+            if (now - _shotCheckedAt >= 0.5)
+            {
+                _shotCheckedAt = now;
+                if (RunFiles.TakeScreenshotRequest() is { } shot) _pendingShot = shot;
+            }
+            if (_sync.Pump()) _dirty = true;
+            InputFrame input = _input.Read(now);
+            _script?.Apply(this, input, now);
+            HandleHintTaps(input);
+            if (input.Any) _dirty = true;
+
+            Screen top = Top;
+            top.Update(input);
+
+            if (Status.Revision != _statusRevision) { _statusRevision = Status.Revision; _dirty = true; }
+            if (_toast != null && now >= _toastUntil) { _toast = null; _dirty = true; }
+
+            bool animate = _stack.Any(s => s.Animating) && now - _lastDraw >= AnimationFrameInterval;
+            bool frameLimit = _options.Frames is int n && tick >= n;
+            bool scriptDone = _script is { Finished: true } && _options.Frames == null;
+            bool finalShot = (frameLimit || scriptDone) && _options.Screenshot != null;
+
+            if (_dirty || animate || finalShot || _pendingShot != null)
+            {
+                _dirty = false;
+                _lastDraw = now;
+                Raylib.BeginDrawing();
+                DrawFrame();
+                if (_pendingShot != null) { Capture(_pendingShot); _pendingShot = null; }
+                if (finalShot) Capture(_options.Screenshot!);
+                Raylib.EndDrawing(); // also polls input
+                if (!_firstFrameLogged)
+                {
+                    _firstFrameLogged = true;
+                    double ms = (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+                    Console.Error.WriteLine($"oses-shell: first frame {ms:0} ms after process start");
+                }
+            }
+            else
+            {
+                // Idle: sleep instead of raylib's WaitTime (which busy-waits part of the interval).
+                Thread.Sleep(_input.DirectionHeld ? 10 : IdleSleepMs);
+                Raylib.PollInputEvents();
+            }
+
+            if (frameLimit || scriptDone) { _exitCode ??= ExitNormal; break; }
+            if (_exitCode != null && --_exitAfterFrames <= 0) break;
+        }
+
+        return _exitCode ?? ExitNormal;
+    }
+
+    public void RequestScreenshot(string path) => _pendingShot = path;
+
+    // ── Input device watch (DRM has no hotplug) ──
+
+    private string? _inputDevices;
+    private double _inputCheckedAt = double.NegativeInfinity;
+    private double _inputChangedAt = -1;
+
+    private bool CanRestartForInput =>
+        _exitCode == null && !Busy && !_stack.Any(s => s is KeyboardScreen or UpdateProgressScreen);
+
+    /// <summary>True once /dev/input/event* differs from the set at start and has not changed for 2 s.</summary>
+    private bool InputDevicesChangedAndSettled(double now)
+    {
+        if (now - _inputCheckedAt >= 1)
+        {
+            _inputCheckedAt = now;
+            string current;
+            try
+            {
+                string[] names = Directory.GetFiles("/dev/input", "event*");
+                Array.Sort(names, StringComparer.Ordinal);
+                current = string.Join(",", names);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+
+            if (_inputDevices == null) _inputDevices = current;
+            else if (current != _inputDevices)
+            {
+                _inputDevices = current;
+                _inputChangedAt = now;
+            }
+        }
+        return _inputChangedAt >= 0 && now - _inputChangedAt >= 2;
+    }
+
+    public bool Busy => _stack.Any(s => s.Animating);
+
+    private static void Capture(string path)
+    {
+        Rlgl.DrawRenderBatchActive();
+        Image img = Raylib.LoadImageFromScreen();
+        try
+        {
+            path = Path.GetFullPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // Written next to the target and renamed, so whoever waits for the file never reads half a PNG.
+            string tmp = path + ".tmp.png";
+            if (Raylib.ExportImage(img, tmp)) File.Move(tmp, path, overwrite: true);
+            else Log.Warn($"screenshot: cannot write {path}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"screenshot: {ex.Message}");
+        }
+        finally
+        {
+            Raylib.UnloadImage(img);
+        }
+    }
+
+    // ── Drawing ──
+
+    private void DrawFrame()
+    {
+        Raylib.ClearBackground(Theme.Background);
+        int baseIndex = _stack.FindLastIndex(s => !s.IsOverlay);
+        if (baseIndex < 0) baseIndex = 0;
+        Screen baseScreen = _stack[baseIndex];
+
+        baseScreen.Draw();
+        DrawStatusBar(baseScreen.Title);
+        _hintRects.Clear();
+        DrawHintBar(baseScreen.Hints);
+
+        for (int i = baseIndex + 1; i < _stack.Count; i++)
+        {
+            Raylib.DrawRectangle(0, 0, Theme.Width, Theme.Height, Theme.Dim);
+            _stack[i].Draw();
+            if (_stack[i].Hints.Count > 0)
+            {
+                _hintRects.Clear();
+                DrawHintBar(_stack[i].Hints);
+            }
+        }
+
+        if (_toast != null) DrawToast(_toast);
+    }
+
+    private void DrawStatusBar(string title)
+    {
+        Raylib.DrawRectangle(0, 0, Theme.Width, Theme.StatusBarHeight, Theme.BarBackground);
+        Raylib.DrawRectangle(0, Theme.StatusBarHeight - 1, Theme.Width, 1, Theme.Separator);
+        Draw.Text(Fonts.Title, title, Theme.Margin, (Theme.StatusBarHeight - Fonts.Title.Size) / 2f - 1, Theme.Text);
+
+        OsesStatus st = Status.Current;
+        float right = Theme.Width - Theme.Margin;
+        float cy = Theme.StatusBarHeight / 2f;
+
+        string time = st.Time.ToString("HH:mm");
+        Draw.TextRight(Fonts.BodyBold, time, right, cy - Fonts.BodyBold.Size / 2f - 1, Theme.Text);
+        right -= Draw.Width(Fonts.BodyBold, "00:00") + 18;
+
+        if (st.Battery is { } bat)
+        {
+            string pct = $"{bat.Percent}%";
+            Draw.TextRight(Fonts.Small, pct, right, cy - Fonts.Small.Size / 2f - 1, Theme.Text);
+            right -= Draw.Width(Fonts.Small, pct) + 6;
+            Draw.BatteryIcon(right - 30, cy - 8, 27, 16, bat.Percent, bat.Charging == true);
+            right -= 30 + 18;
+        }
+
+        string? wifiText;
+        int bars;
+        switch (st.Wifi.State)
+        {
+            case "connected": wifiText = st.Wifi.Ssid; bars = Draw.SignalBars(st.Wifi.Signal); break;
+            case "disconnected": wifiText = S.WifiOff; bars = 0; break;
+            default: wifiText = null; bars = -1; break;
+        }
+        if (wifiText != null)
+        {
+            string fitted = Draw.Ellipsize(Fonts.Small, wifiText, 190);
+            Draw.TextRight(Fonts.Small, fitted, right, cy - Fonts.Small.Size / 2f - 1, st.Wifi.State == "connected" ? Theme.TextDim : Theme.TextFaint);
+            right -= Draw.Width(Fonts.Small, fitted) + 8;
+        }
+        Draw.WifiIcon(right - 24, cy + 9, 24, bars, Theme.Text, Theme.Separator);
+    }
+
+    private void DrawHintBar(IReadOnlyList<Hint> hints)
+    {
+        int y = Theme.Height - Theme.HintBarHeight;
+        Raylib.DrawRectangle(0, y, Theme.Width, Theme.HintBarHeight, Theme.BarBackground);
+        Raylib.DrawRectangle(0, y, Theme.Width, 1, Theme.Separator);
+        float x = Theme.Width - Theme.Margin;
+        float cy = y + Theme.HintBarHeight / 2f;
+        UiFont f = Fonts.Small;
+        // Right to left, like console UIs: the first hint ends up at the right edge.
+        for (int i = 0; i < hints.Count; i++)
+        {
+            Hint h = hints[i];
+            float tw = Draw.Width(f, h.Label);
+            float gw = GlyphWidth(h.Glyph);
+            float start = x - tw - 8 - gw;
+            Draw.ButtonGlyph(h.Glyph, h.Glyph is Glyph.Start or Glyph.Select or Glyph.L1 or Glyph.R1 ? start + 11 : start + gw / 2, cy);
+            Draw.Text(f, h.Label, x - tw, cy - f.Size / 2f - 1, Theme.Text);
+            _hintRects.Add((new Rectangle(start - 8, y, x - start + 16, Theme.HintBarHeight), h.Action));
+            x = start - 26;
+        }
+    }
+
+    private static float GlyphWidth(Glyph g) => g switch
+    {
+        Glyph.Start or Glyph.Select or Glyph.L1 or Glyph.R1 =>
+            MathF.Max(Draw.Width(Fonts.Small, g switch { Glyph.Start => "START", Glyph.Select => "SELECT", Glyph.L1 => "L1", _ => "R1" }) * 0.8f + 14, 22),
+        _ => 22,
+    };
+
+    private void HandleHintTaps(InputFrame input)
+    {
+        if (input.Tap is not { } tap || tap.Y < Theme.Height - Theme.HintBarHeight) return;
+        foreach ((Rectangle r, Act a) in _hintRects)
+        {
+            if (Raylib.CheckCollisionPointRec(tap, r))
+            {
+                input.Tap = null;
+                input.Actions.Add(a);
+                return;
+            }
+        }
+        input.Tap = null; // taps on the empty part of the bar do nothing
+    }
+
+    private void DrawToast(string text)
+    {
+        UiFont f = Fonts.Body;
+        float w = MathF.Min(Draw.Width(f, text) + 40, Theme.Width - 80);
+        var r = new Rectangle((Theme.Width - w) / 2, Theme.Height - Theme.HintBarHeight - 64, w, 48);
+        Draw.Panel(r, 12, Theme.PanelHover);
+        Draw.PanelOutline(r, 12, 1, Theme.Separator);
+        Draw.TextCentered(f, text, new Rectangle(r.X + 20, r.Y, r.Width - 40, r.Height), Theme.Text);
+    }
+
+    public void Dispose()
+    {
+        foreach (Screen s in _stack) s.OnClose();
+        Status.Dispose();
+        Fonts.Unload();
+        if (Raylib.IsWindowReady()) Raylib.CloseWindow();
+    }
+}
+
+/// <summary>
+/// Runs <c>await</c> continuations on the UI thread: they are queued and executed at the start of each tick,
+/// so screens use async/await without locks.
+/// </summary>
+internal sealed class MainThreadContext : SynchronizationContext
+{
+    private readonly Queue<(SendOrPostCallback, object?)> _queue = new();
+    private readonly object _lock = new();
+
+    public override void Post(SendOrPostCallback d, object? state)
+    {
+        lock (_lock) _queue.Enqueue((d, state));
+    }
+
+    public override void Send(SendOrPostCallback d, object? state) => throw new NotSupportedException();
+
+    /// <summary>Runs what is queued now; returns true if anything ran.</summary>
+    public bool Pump()
+    {
+        bool any = false;
+        for (int i = 0; i < 64; i++)
+        {
+            (SendOrPostCallback, object?) item;
+            lock (_lock)
+            {
+                if (_queue.Count == 0) break;
+                item = _queue.Dequeue();
+            }
+            item.Item1(item.Item2);
+            any = true;
+        }
+        return any;
+    }
+}
+
+/// <summary>Plays the <c>--script</c> tokens, one per tick (see <see cref="ShellOptions"/>).</summary>
+internal sealed class ScriptRunner
+{
+    private readonly string[] _tokens;
+    private int _next;
+    private double _waitUntil = -1;
+    private bool _waitIdle;
+
+    public ScriptRunner(string script) =>
+        _tokens = script.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    public bool Finished => _next >= _tokens.Length && _waitUntil < 0 && !_waitIdle;
+
+    public void Apply(App app, InputFrame input, double now)
+    {
+        if (_waitUntil >= 0)
+        {
+            if (now < _waitUntil) return;
+            _waitUntil = -1;
+        }
+        if (_waitIdle)
+        {
+            if (app.Busy) return;
+            _waitIdle = false;
+        }
+        if (_next >= _tokens.Length) return;
+
+        string t = _tokens[_next++];
+        string arg = t.Contains(':') ? t[(t.IndexOf(':') + 1)..] : "";
+        string name = t.Contains(':') ? t[..t.IndexOf(':')] : t;
+        switch (name.ToLowerInvariant())
+        {
+            case "up": input.Actions.Add(Act.Up); break;
+            case "down": input.Actions.Add(Act.Down); break;
+            case "left": input.Actions.Add(Act.Left); break;
+            case "right": input.Actions.Add(Act.Right); break;
+            case "confirm": case "cross": input.Actions.Add(Act.Confirm); break;
+            case "back": case "circle": input.Actions.Add(Act.Back); break;
+            case "menu": case "start": input.Actions.Add(Act.Menu); break;
+            case "square": input.Actions.Add(Act.Square); break;
+            case "triangle": input.Actions.Add(Act.Triangle); break;
+            case "l1": input.Actions.Add(Act.L1); break;
+            case "r1": input.Actions.Add(Act.R1); break;
+            case "select": input.Actions.Add(Act.Select); break;
+            case "enter": input.EnterKey = true; input.Actions.Add(Act.Confirm); break;
+            case "text": input.Typed += arg; break;
+            case "tap":
+                string[] xy = arg.Split(':');
+                Vector2 p = new(float.Parse(xy[0]), float.Parse(xy[1]));
+                input.Tap = p;
+                input.PointerStart = p;
+                break;
+            case "wait": _waitUntil = now + double.Parse(arg) / 1000; break;
+            case "idle": _waitIdle = true; break;
+            case "shot": app.RequestScreenshot(Path.GetFullPath(arg)); break;
+            case "quit": app.Exit(App.ExitNormal); break;
+            default: Log.Warn($"script: unknown token '{t}'"); break;
+        }
+    }
+}

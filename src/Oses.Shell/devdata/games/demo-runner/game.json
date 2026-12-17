@@ -1,0 +1,2 @@
+{ "id": "demo-runner", "name": "Demo Runner", "version": "1.2.0",
+  "exec": "run.sh", "icon": "icon.png", "updateUrl": "http://127.0.0.1:8765/demo-runner/manifest.json" }

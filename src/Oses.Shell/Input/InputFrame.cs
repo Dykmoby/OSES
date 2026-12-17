@@ -1,0 +1,170 @@
+using System.Numerics;
+using System.Text;
+using Raylib_cs;
+
+namespace Oses.Shell.Input;
+
+/// <summary>Logical actions. Directions repeat while held.</summary>
+internal enum Act { Up, Down, Left, Right, Confirm, Back, Menu, Square, Triangle, L1, R1, Select }
+
+/// <summary>Input of one loop tick, already mapped from gamepad, touch/mouse, keyboard or the test script.</summary>
+internal sealed class InputFrame
+{
+    public readonly List<Act> Actions = new(4);
+    /// <summary>Finger/mouse released without dragging: a tap at this point.</summary>
+    public Vector2? Tap;
+    /// <summary>Where the current touch started (valid while <see cref="PointerDown"/> or on the tick of a tap).</summary>
+    public Vector2 PointerStart;
+    public bool PointerDown;
+    /// <summary>Vertical drag this tick in pixels (positive: finger moved down) — scrolls lists.</summary>
+    public float DragY;
+    /// <summary>Text typed on a physical keyboard (PC).</summary>
+    public string Typed = "";
+    /// <summary>Enter on a physical keyboard; also reported as <see cref="Act.Confirm"/>.</summary>
+    public bool EnterKey;
+
+    public bool Has(Act a) => Actions.Contains(a);
+    public bool Any => Actions.Count > 0 || Tap.HasValue || DragY != 0 || Typed.Length > 0 || EnterKey;
+
+    public void Clear()
+    {
+        Actions.Clear();
+        Tap = null;
+        DragY = 0;
+        Typed = "";
+        EnterKey = false;
+    }
+}
+
+/// <summary>Reads raylib input once per tick into an <see cref="InputFrame"/>.</summary>
+internal sealed class InputReader
+{
+    private const double RepeatDelay = 0.38;
+    private const double RepeatInterval = 0.085;
+    private const float DragThreshold = 14;
+
+    private static readonly Act[] Directions = [Act.Up, Act.Down, Act.Left, Act.Right];
+    private readonly double[] _heldSince = [-1, -1, -1, -1];
+    private readonly double[] _lastRepeat = new double[4];
+
+    private bool _pointerWasDown;
+    private bool _dragging;
+    private Vector2 _pointerStart;
+    private Vector2 _pointerLast;
+
+    public readonly InputFrame Frame = new();
+
+    /// <summary>True while a direction is held: the loop keeps ticking quickly for key repeat.</summary>
+    public bool DirectionHeld { get; private set; }
+
+    public InputFrame Read(double now)
+    {
+        InputFrame f = Frame;
+        f.Clear();
+        GamepadLayout.RefreshPads(now);
+
+        // ── Directions with repeat: keyboard arrows, D-pad, left stick ──
+        DirectionHeld = false;
+        for (int d = 0; d < 4; d++)
+        {
+            bool down = DirectionDown(Directions[d]);
+            if (!down) { _heldSince[d] = -1; continue; }
+            DirectionHeld = true;
+            if (_heldSince[d] < 0)
+            {
+                _heldSince[d] = now;
+                _lastRepeat[d] = now;
+                f.Actions.Add(Directions[d]);
+            }
+            else if (now - _heldSince[d] >= RepeatDelay && now - _lastRepeat[d] >= RepeatInterval)
+            {
+                _lastRepeat[d] = now;
+                f.Actions.Add(Directions[d]);
+            }
+        }
+
+        // ── Gamepad buttons ──
+        foreach (int pad in GamepadLayout.Pads)
+        {
+            foreach ((GamepadButton button, Act action) in GamepadLayout.Buttons)
+                if (Raylib.IsGamepadButtonPressed(pad, button) && !f.Actions.Contains(action))
+                    f.Actions.Add(action);
+        }
+
+        // ── Keyboard (PC) ──
+        if (Raylib.IsKeyPressed(KeyboardKey.Enter) || Raylib.IsKeyPressed(KeyboardKey.KpEnter))
+        {
+            f.EnterKey = true;
+            f.Actions.Add(Act.Confirm);
+        }
+        if (Raylib.IsKeyPressed(KeyboardKey.Escape)) f.Actions.Add(Act.Back);
+        if (Raylib.IsKeyPressed(KeyboardKey.Tab) || Raylib.IsKeyPressed(KeyboardKey.F1)) f.Actions.Add(Act.Menu);
+        if (Raylib.IsKeyPressed(KeyboardKey.F2)) f.Actions.Add(Act.Triangle);
+        if (Raylib.IsKeyPressed(KeyboardKey.Backspace) || Raylib.IsKeyPressedRepeat(KeyboardKey.Backspace)) f.Actions.Add(Act.Square);
+        if (Raylib.IsKeyPressed(KeyboardKey.F3)) f.Actions.Add(Act.Select);
+        if (Raylib.IsKeyPressed(KeyboardKey.PageUp)) f.Actions.Add(Act.L1);
+        if (Raylib.IsKeyPressed(KeyboardKey.PageDown)) f.Actions.Add(Act.R1);
+
+        int ch;
+        StringBuilder? typed = null;
+        while ((ch = Raylib.GetCharPressed()) != 0)
+        {
+            if (ch < 32 || ch > 0xFFFF) continue;
+            (typed ??= new StringBuilder()).Append((char)ch);
+        }
+        if (typed != null) f.Typed = typed.ToString();
+
+        // ── Touch / mouse: tap = select + confirm, drag = scroll ──
+        // raylib DRM reports the touchscreen as the left mouse button (BTN_TOUCH) with ABS_X/ABS_Y as the mouse
+        // position, so the mouse API covers both the console's touch and a PC mouse.
+        bool pointerDown = Raylib.IsMouseButtonDown(MouseButton.Left);
+        Vector2 pos = Raylib.GetMousePosition();
+        if (pointerDown && !_pointerWasDown)
+        {
+            _pointerStart = pos;
+            _pointerLast = pos;
+            _dragging = false;
+        }
+        else if (pointerDown)
+        {
+            if (!_dragging && Vector2.Distance(pos, _pointerStart) > DragThreshold)
+                _dragging = true;
+            if (_dragging)
+                f.DragY = pos.Y - _pointerLast.Y;
+            _pointerLast = pos;
+        }
+        else if (_pointerWasDown && !_dragging)
+        {
+            f.Tap = _pointerStart;
+        }
+        _pointerWasDown = pointerDown;
+        f.PointerDown = pointerDown;
+        f.PointerStart = _pointerStart;
+
+        float wheel = Raylib.GetMouseWheelMove();
+        if (wheel != 0) f.DragY += wheel * 60;
+
+        return f;
+    }
+
+    private static bool DirectionDown(Act dir)
+    {
+        KeyboardKey key = dir switch { Act.Up => KeyboardKey.Up, Act.Down => KeyboardKey.Down, Act.Left => KeyboardKey.Left, _ => KeyboardKey.Right };
+        if (Raylib.IsKeyDown(key)) return true;
+
+        GamepadButton dpad = dir switch
+        {
+            Act.Up => GamepadButton.LeftFaceUp, Act.Down => GamepadButton.LeftFaceDown,
+            Act.Left => GamepadButton.LeftFaceLeft, _ => GamepadButton.LeftFaceRight,
+        };
+        foreach (int pad in GamepadLayout.Pads)
+        {
+            if (Raylib.IsGamepadButtonDown(pad, dpad)) return true;
+            float v = dir is Act.Up or Act.Down
+                ? Raylib.GetGamepadAxisMovement(pad, GamepadAxis.LeftY)
+                : Raylib.GetGamepadAxisMovement(pad, GamepadAxis.LeftX);
+            if (dir is Act.Up or Act.Left ? v < -GamepadLayout.StickThreshold : v > GamepadLayout.StickThreshold) return true;
+        }
+        return false;
+    }
+}

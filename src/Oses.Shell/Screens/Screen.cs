@@ -1,0 +1,38 @@
+using Oses.Shell.Input;
+using Oses.Shell.Ui;
+
+namespace Oses.Shell.Screens;
+
+/// <summary>A hint in the bottom bar; tapping it does the same as pressing the button.</summary>
+internal readonly record struct Hint(Glyph Glyph, string Label, Act Action);
+
+internal abstract class Screen
+{
+    public App App { get; set; } = null!;
+
+    /// <summary>Title in the status bar (full screens).</summary>
+    public virtual string Title => "";
+
+    /// <summary>Overlays (dialogs) are drawn over the screen below them, dimmed.</summary>
+    public virtual bool IsOverlay => false;
+
+    /// <summary>True while something animates (spinner, progress): the app keeps redrawing at ~30 fps.</summary>
+    public virtual bool Animating => false;
+
+    public virtual IReadOnlyList<Hint> Hints => [];
+
+    /// <summary>Called every tick while the screen is on top. Call <see cref="App.Invalidate"/> when the picture changes.</summary>
+    public abstract void Update(InputFrame input);
+
+    public abstract void Draw();
+
+    /// <summary>Called once when pushed (App is set): start loading here, not in the constructor.</summary>
+    public virtual void OnOpen() { }
+
+    /// <summary>The screen became the top one again (a screen above it closed).</summary>
+    public virtual void OnResume() { }
+
+    public virtual void OnClose() { }
+
+    protected void Close() => App.Pop(this);
+}
