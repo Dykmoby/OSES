@@ -1,0 +1,10 @@
+[Unit]
+Description=OSES: roll the system package back after its services failed to start
+# Started by OnFailure= of oses-supervisor.service and oses-statusd.service,
+# which fire only after their restarts gave up (RestartMode=direct).
+
+[Service]
+Type=oneshot
+# Root, to restart the units; files it creates get the owner of /data/system.
+ExecStart=/usr/local/sbin/oses-rollback
+TimeoutStartSec=120

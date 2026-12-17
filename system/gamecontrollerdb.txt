@@ -1,0 +1,10 @@
+# OSES: SDL game controller mappings (SDL_GAMECONTROLLERCONFIG_FILE for SDL games such as Stardew Valley).
+# Shipped in the system package as share/gamecontrollerdb.txt; deploy-system.sh copies it to
+# /data/config/gamecontrollerdb.txt if that file does not exist yet (the copy there is the user's to edit).
+#
+# OSES pad: GP2040-CE in PS3 mode, USB 054c:0268, kernel driver hid-sony (bus 0003, version 0x8111).
+# evdev: BTN_SOUTH ✕ b0, BTN_EAST ○ b1, BTN_NORTH △ b2, BTN_WEST □ b3, TL/TR b4/b5, TL2/TR2 b6/b7, SELECT b8,
+# START b9, MODE b10, THUMBL/R b11/b12, DPAD up/down/left/right b13-b16; ABS X Y Z RX RY RZ = a0-a5 (0..255).
+# Same as the "PS3 Controller" entry built into SDL 2.32.4 on the console (checked 2026-12-17 with
+# SDL_GameControllerMappingForDeviceIndex, evdev only); GUID without the name CRC, so any pad name matches.
+030000004c0500006802000011810000,PS3 Controller,a:b0,b:b1,back:b8,dpdown:b14,dpleft:b15,dpright:b16,dpup:b13,guide:b10,leftshoulder:b4,leftstick:b11,lefttrigger:a2,leftx:a0,lefty:a1,rightshoulder:b5,rightstick:b12,righttrigger:a5,rightx:a3,righty:a4,start:b9,x:b3,y:b2,platform:Linux,

@@ -1,0 +1,56 @@
+#!/bin/sh
+# OSES: roll the system package back when oses-supervisor or oses-statusd
+# cannot start (run by oses-rollback.service through OnFailure=).
+#
+# If /data/system/pending exists (an OTA update not yet confirmed) and
+# /data/system/previous points to a version, switch current to it, remove
+# pending and previous, log to /data/system/rollback.log and restart both
+# services. Without a pending update there is nothing to roll back to: wait
+# and try the services again, so the console does not stay dead.
+#
+# Test overrides: OSES_DATA_DIR, OSES_SYSTEMCTL (e.g. "echo systemctl"),
+# OSES_ROLLBACK_RETRY (seconds before retrying, default 30).
+
+DATA=${OSES_DATA_DIR:-/data}
+SYS=$DATA/system
+SYSTEMCTL=${OSES_SYSTEMCTL:-systemctl}
+RETRY=${OSES_ROLLBACK_RETRY:-30}
+UNITS="oses-statusd.service oses-supervisor.service"
+
+log() { echo "oses-rollback: $*"; }
+
+log_file() {
+    printf '%s %s\n' "$(date -Iseconds)" "$*" >> "$SYS/rollback.log"
+    chown --reference="$SYS" "$SYS/rollback.log" 2>/dev/null
+}
+
+if [ -e "$SYS/pending" ]; then
+    prev=$(readlink "$SYS/previous")
+    cur=$(readlink "$SYS/current")
+    if [ -n "$prev" ] && [ -d "$SYS/previous/" ]; then
+        ln -sfn "$prev" "$SYS/current.rollback" &&
+            mv -T "$SYS/current.rollback" "$SYS/current" || {
+            log "switching current to $prev failed"
+            log_file "system: services failed to start; rollback to $prev failed"
+            exit 1
+        }
+        chown -h --reference="$SYS" "$SYS/current" 2>/dev/null
+        rm -f "$SYS/pending" "$SYS/previous"
+        sync
+        log "rolled back from $cur to $prev"
+        log_file "system: services failed to start; rolled back from $cur to $prev"
+        $SYSTEMCTL reset-failed $UNITS
+        $SYSTEMCTL restart --no-block $UNITS
+        exit 0
+    fi
+    log "pending update but no usable previous version"
+    log_file "system: services failed to start; cannot roll back: no usable previous version"
+    rm -f "$SYS/pending"
+    sync
+fi
+
+log "nothing to roll back; starting the services again in $RETRY s"
+sleep "$RETRY"
+$SYSTEMCTL reset-failed $UNITS
+$SYSTEMCTL start --no-block $UNITS
+exit 0

@@ -3,3 +3,7 @@ obj/
 .vs/
 .idea/
 *.user
+
+.cache/
+native/build/
+out/

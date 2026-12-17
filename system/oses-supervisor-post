@@ -1,0 +1,32 @@
+#!/bin/sh
+# ExecStopPost of oses-supervisor.service (runs as root, "+" prefix).
+#
+# 1. Exit code 10 ("restart the system after an OTA update"): systemd restarts
+#    the supervisor by itself (Restart=always); restart oses-statusd too so both
+#    run the new binaries.
+# 2. The supervisor owns tty1 (Conflicts=getty@tty1.service) so the text console
+#    never shows between the shell and a game. When the unit is really being
+#    stopped (systemctl stop, disable --now), give tty1 back to a login prompt.
+#    Not on a restart: then the pending job is "restart" or there is none (exit
+#    10, crash; checked with systemd 257), and starting getty would stop the
+#    supervisor through the conflict. --job-mode=fail as a second guard: the
+#    start fails instead of replacing a pending start of the supervisor.
+#
+# Test overrides: OSES_UNIT (default oses-supervisor.service), OSES_GETTY.
+UNIT=${OSES_UNIT:-oses-supervisor.service}
+GETTY=${OSES_GETTY:-getty@tty1.service}
+
+if [ "${EXIT_STATUS:-}" = 10 ]; then
+    systemctl restart --no-block oses-statusd.service
+fi
+
+jobs=$(systemctl list-jobs --no-legend --plain "$UNIT" 2>/dev/null | awk '{print $3}')
+case "$(systemctl is-system-running 2>/dev/null)" in
+    stopping) exit 0 ;;  # shutdown: nothing to give the tty back to
+esac
+if [ "$jobs" = stop ]; then
+    echo "oses-supervisor stopped: starting $GETTY"
+    systemctl start --no-block --job-mode=fail "$GETTY" ||
+        echo "could not start $GETTY"
+fi
+exit 0

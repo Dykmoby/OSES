@@ -1,0 +1,52 @@
+[Unit]
+Description=OSES: shell and game supervisor
+# No systemd-user-sessions.service: it waits for network.target, i.e. for
+# NetworkManager (~20 s at boot), and only matters for PAM logins.
+After=oses-usb-hub-check.service oses-statusd.service getty@tty1.service
+Wants=oses-statusd.service
+# tty1 belongs to the supervisor (see below): no login prompt on the screen
+# while OSES runs. oses-supervisor-post starts getty@tty1 again when the unit
+# is really stopped (not on restarts).
+Conflicts=getty@tty1.service
+# Only when the restarts below give up (start limit hit), thanks to
+# RestartMode=direct: then the system package is probably broken.
+OnFailure=oses-rollback.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+User=pi
+Group=pi
+SupplementaryGroups=video render input audio
+ExecStart=/data/system/current/bin/oses-supervisor
+# Exit code 10 = "restart the system after an OTA update": systemd restarts
+# the supervisor (Restart=always), and oses-supervisor-post restarts
+# oses-statusd as well so both run the new binaries. On a real stop it gives
+# tty1 back to getty.
+ExecStopPost=+/usr/local/sbin/oses-supervisor-post
+# 10 is a planned restart, not a failure (Restart=always restarts it anyway).
+SuccessExitStatus=10
+RuntimeDirectory=oses
+RuntimeDirectoryPreserve=yes
+Restart=always
+RestartMode=direct
+RestartSec=1
+# SIGTERM only to the supervisor: it stops the game or the shell itself
+# (SIGTERM, 5 s, SIGKILL). Anything left after TimeoutStopSec gets SIGKILL.
+KillMode=mixed
+TimeoutStopSec=15
+
+# tty1: the supervisor clears it and switches it to graphics mode (KD_GRAPHICS),
+# so between the shell and a game (Stardew needs ~3 s to open the screen) the
+# screen stays black instead of showing the login prompt, and a keyboard does
+# not echo. raylib DRM itself needs no tty (video/render/input groups only).
+# Children get /dev/null as stdin. The supervisor restores KD_TEXT on exit.
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

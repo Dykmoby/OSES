@@ -1,0 +1,24 @@
+[Unit]
+Description=OSES: status daemon (time, Wi-Fi, battery, home combo)
+After=oses-usb-hub-check.service
+# Only when the restarts below give up (start limit hit), thanks to
+# RestartMode=direct: then the system package is probably broken.
+OnFailure=oses-rollback.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+User=pi
+Group=pi
+# evdev (home combo) and /dev/i2c-1 (fuel gauge); pi is already in both.
+SupplementaryGroups=input i2c
+ExecStart=/data/system/current/bin/oses-statusd
+# /run/oses is shared with oses-supervisor: never remove it on stop.
+RuntimeDirectory=oses
+RuntimeDirectoryPreserve=yes
+Restart=always
+RestartMode=direct
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

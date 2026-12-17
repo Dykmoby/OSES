@@ -1,0 +1,29 @@
+# OSES: the only commands the shell (Oses.Shell) and oses-statusd run as root.
+# Installed as /etc/sudoers.d/oses (0440) by scripts/install-system.sh.
+# Call them as "sudo -n <command> <arguments>" exactly as listed (sudo finds
+# the programs through its secure_path; extra or reordered arguments fail).
+
+# Power: the shell's "Shut down" item, low battery in oses-statusd.
+Cmnd_Alias OSES_POWER = /usr/bin/systemctl poweroff, \
+                        /usr/bin/systemctl reboot
+
+# Restarting the OSES services (normally done by the supervisor exit code 10).
+Cmnd_Alias OSES_UNITS = /usr/bin/systemctl restart oses-supervisor.service, \
+                        /usr/bin/systemctl restart oses-statusd.service, \
+                        /usr/bin/systemctl restart oses-statusd.service oses-supervisor.service
+
+# Time settings. Arguments: a zone name such as Asia/Novosibirsk, or a time
+# such as "2026-12-17 18:00:00" (one argument).
+Cmnd_Alias OSES_TIME = /usr/bin/timedatectl set-timezone *, \
+                       /usr/bin/timedatectl set-time *, \
+                       /usr/bin/timedatectl set-ntp true, \
+                       /usr/bin/timedatectl set-ntp false
+
+# Wi-Fi: connect, forget, list (NetworkManager's polkit rules do not cover a
+# process started by systemd without a login session).
+Cmnd_Alias OSES_NET = /usr/bin/nmcli *
+
+# Volume.
+Cmnd_Alias OSES_VOLUME = /usr/bin/amixer *
+
+pi ALL=(root) NOPASSWD: OSES_POWER, OSES_UNITS, OSES_TIME, OSES_NET, OSES_VOLUME
