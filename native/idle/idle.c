@@ -4,7 +4,7 @@
  * Watches every input device. After SAVER_SEC without input it stops the
  * program that owns the screen (the shell or a game, SIGSTOP), and draws a
  * screensaver over it (drm.c, savers.c). After SLEEP_SEC without input it
- * turns the video output off: this is the console's sleep. The Zero 2 W has no
+ * fades to black and turns the video output off: this is the console's sleep. The Zero 2 W has no
  * suspend-to-RAM, but with the program stopped and HDMI off almost nothing
  * runs. Any button, stick or touch puts the picture back and continues the
  * program exactly where it was. The input that woke the console is not seen by
@@ -57,6 +57,10 @@
 #define RELEASE_MAX_SEC 3.0    /* wait this long for the waking button to be released */
 #define BLANK_MAX_SEC   20.0
 #define FRAME_SEC       (1.0 / 30)
+/* The panel keeps a ghost of the last picture it got before the signal went
+ * away, so that picture must be black, and stay long enough to reach the panel. */
+#define FADE_SEC        1.0
+#define BLACK_SEC       1.0
 #define INPUT_DIR       "/dev/input"
 #define MAX_DEVS        24
 #define MAX_PROCS       64
@@ -451,6 +455,16 @@ static int poll_input(int ifd, int pidfd, double sec)
     return active;
 }
 
+/* Scales the whole picture by a/256. */
+static void dim(struct canvas *c, int a)
+{
+    uint32_t k = (uint32_t)(a < 0 ? 0 : a > 256 ? 256 : a);
+    for (int i = 0; i < c->w * c->h; i++) {
+        uint32_t p = c->px[i];
+        c->px[i] = ((p & 0xFF00FF) * k >> 8 & 0xFF00FF) | ((p & 0x00FF00) * k >> 8 & 0x00FF00);
+    }
+}
+
 /* Shows a saver over the program on the screen until input. Returns 0 if it was shown. */
 static int run_saver(int ifd, int saver, double sleep_sec)
 {
@@ -502,7 +516,8 @@ static int run_saver(int ifd, int saver, double sleep_sec)
     double start = mono_now(), prev = start;
     while (!g_stop) {
         double now = mono_now();
-        if (!asleep && now - g_last_input >= sleep_sec) {
+        double fade = now - g_last_input - sleep_sec;  /* > 0: falling asleep */
+        if (!asleep && fade >= FADE_SEC + BLACK_SEC) {
             if (screen_power(scr, 0) == 0)
                 log_info("sleep: video output off");
             else
@@ -513,6 +528,8 @@ static int run_saver(int ifd, int saver, double sleep_sec)
             double dt = now - prev;
             prev = now;
             SAVERS[saver].frame(&c, (float)(now - start), dt > 0.1 ? 0.1f : (float)dt);
+            if (fade > 0)
+                dim(&c, (int)(256 * (1 - fade / FADE_SEC)));
             if (screen_show(scr, px) < 0) {
                 log_warn("saver: lost the screen: %s", strerror(errno));
                 break;
