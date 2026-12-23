@@ -12,12 +12,10 @@ namespace Oses.Shell.Screens;
 /// </summary>
 internal sealed class GamepadScreen : Screen
 {
-    private const float RowHeight = 44;
+    private const float HeaderH = 34;
     private static readonly PadButton[] Buttons = Enum.GetValues<PadButton>();
 
-    private readonly ListView _list = new(
-        new Rectangle(Theme.Margin, Theme.ContentTop + 40, Theme.Width - 2 * Theme.Margin - 10, Theme.ContentBottom - Theme.ContentTop - 44),
-        RowHeight) { Count = Buttons.Length + 1 };
+    private readonly ListView _list = new(Theme.ListArea(HeaderH), Theme.RowHeight) { Count = Buttons.Length + 1 };
 
     public override string Title => S.Gamepad;
 
@@ -51,40 +49,29 @@ internal sealed class GamepadScreen : Screen
 
     public override void Draw()
     {
-        Ui.Draw.Text(Fonts.Small, S.GamepadIntro, Theme.Margin + 4, Theme.ContentTop + 10, Theme.TextDim);
+        Ui.Draw.TextMid(Fonts.Small, S.GamepadIntro, Theme.Content.X + 16, Theme.Content.Y + 13, Theme.TextDim, Theme.Content.Width - 32);
         GamepadRemap remap = GamepadLayout.Remap;
         _list.BeginClip();
         (int first, int last) = _list.VisibleRange();
         for (int i = first; i <= last; i++)
         {
             Rectangle r = _list.RowRect(i);
-            bool sel = i == _list.Selected;
-            var row = new Rectangle(r.X, r.Y + 3, r.Width, r.Height - 6);
-            Ui.Draw.Panel(row, 10, sel ? Theme.AccentDim : Theme.Panel);
-            if (sel) Ui.Draw.PanelOutline(row, 10, 2, Theme.Accent);
-            float cy = row.Y + row.Height / 2;
-            float ty = cy - Fonts.Body.Size / 2f - 1;
-
+            RowInk ink = Ui.Draw.Row(_list, i);
+            float cy = r.Y + r.Height / 2;
             if (i == Buttons.Length)
             {
-                Ui.Draw.Text(Fonts.Body, S.GamepadReset, row.X + 18, ty, remap.IsDefault ? Theme.TextFaint : Theme.Text);
+                Ui.Draw.TextMid(Fonts.BodyBold, S.GamepadReset, r.X + 16, cy, remap.IsDefault ? ink.Faint : ink.Text);
                 continue;
             }
 
-            PadButton game = Buttons[i];
-            float x = row.X + 16;
-            Glyph g = GamepadLayout.GlyphOf(game);
-            float w = Ui.Draw.GlyphWidth(g);
-            Ui.Draw.ButtonGlyph(g, Ui.Draw.IsPill(g) ? x + 11 : x + w / 2, cy);
-            Ui.Draw.Text(Fonts.Body, S.GamepadButtonRole(game), x + 70, ty, Theme.Text);
-
-            PadButton physical = remap.PhysicalFor(game);
-            float right = row.X + row.Width - 16;
-            Glyph pg = GamepadLayout.GlyphOf(physical);
-            float pw = Ui.Draw.GlyphWidth(pg);
-            Ui.Draw.ButtonGlyph(pg, Ui.Draw.IsPill(pg) ? right - pw + 11 : right - pw / 2, cy);
-            string note = physical == game ? S.GamepadAsPrinted : "→";
-            Ui.Draw.TextRight(Fonts.Small, note, right - 70, cy - Fonts.Small.Size / 2f - 1, physical == game ? Theme.TextFaint : Theme.Warning);
+            PadButton game = Buttons[i], physical = remap.PhysicalFor(game);
+            Ui.Draw.ButtonGlyph(GamepadLayout.GlyphOf(game), r.X + 16, cy);
+            Ui.Draw.TextMid(Fonts.Body, S.GamepadButtonRole(game), r.X + 106, cy, ink.Text);
+            Glyph pressed = GamepadLayout.GlyphOf(physical);
+            float right = r.X + r.Width - 16;
+            Ui.Draw.ButtonGlyph(pressed, right - Ui.Draw.GlyphWidth(pressed), cy);
+            if (physical == game) Ui.Draw.TextMidRight(Fonts.Small, S.GamepadAsPrinted, right - 90, cy, ink.Faint);
+            else Icons.Draw(Icon.ArrowRight, right - 104, cy, ink.Icon);
         }
         _list.EndClip();
     }
@@ -128,25 +115,25 @@ internal sealed class AssignButtonOverlay : Screen
 
     public override void Draw()
     {
-        const float w = 560;
-        float textW = w - 64;
-        List<string> lines = Ui.Draw.Wrap(Fonts.Body, S.GamepadCaptureText, textW);
-        float textH = lines.Count * (Fonts.Body.Size + 7);
-        float h = 32 + Fonts.Title.Size + 20 + 40 + 20 + textH + 20 + Fonts.Small.Size + 28;
-        var r = new Rectangle((Theme.Width - w) / 2, MathF.Max(60, (Theme.Height - Theme.HintBarHeight - h) / 2), w, h);
-        Ui.Draw.Panel(r, 16, Theme.Panel);
-        Ui.Draw.PanelOutline(r, 16, 1.5f, Theme.Accent);
+        const float w = 600, pad = 32;
+        List<string> lines = Ui.Draw.Wrap(Fonts.Small, S.GamepadCaptureText, w - 2 * pad);
+        float lineH = Fonts.Small.Size + 6;
+        float h = 28 + Fonts.Title.Size + 18 + 26 + 18 + lines.Count * lineH + 10 + Fonts.Small.Size + 26;
+        var r = new Rectangle((Theme.Width - w) / 2, MathF.Round((Theme.BodyHeight - h) / 2), w, h);
+        Ui.Draw.DialogPanel(r);
 
-        float y = r.Y + 32;
-        Ui.Draw.Text(Fonts.Title, S.GamepadCaptureTitle, r.X + 32, y, Theme.Text);
-        y += Fonts.Title.Size + 20;
+        float y = r.Y + 28;
+        Ui.Draw.Text(Fonts.Title, S.GamepadCaptureTitle, r.X + pad, y, Theme.Text);
+        y += Fonts.Title.Size + 18;
         Glyph g = GamepadLayout.GlyphOf(_game);
-        float gw = Ui.Draw.GlyphWidth(g) * 1.6f;
-        Ui.Draw.ButtonGlyph(g, Ui.Draw.IsPill(g) ? r.X + w / 2 - gw / 2 + 18 : r.X + w / 2, y + 20, Ui.Draw.IsPill(g) ? 11 : 18);
-        y += 40 + 20;
-        for (int i = 0; i < lines.Count; i++)
-            Ui.Draw.Text(Fonts.Body, lines[i], r.X + 32, y + i * (Fonts.Body.Size + 7), Theme.TextDim);
-        y += textH + 20;
-        Ui.Draw.Text(Fonts.Small, S.GamepadCaptureCountdown(Math.Max(1, _shownSeconds)), r.X + 32, y, Theme.TextFaint);
+        float gw = Ui.Draw.ButtonGlyph(g, r.X + pad, y + 13);
+        Ui.Draw.TextMid(Fonts.Body, S.GamepadButtonRole(_game), r.X + pad + gw + 14, y + 13, Theme.Accent);
+        y += 26 + 18;
+        foreach (string line in lines)
+        {
+            Ui.Draw.Text(Fonts.Small, line, r.X + pad, y, Theme.TextDim);
+            y += lineH;
+        }
+        Ui.Draw.Text(Fonts.Small, S.GamepadCaptureCountdown(Math.Max(1, _shownSeconds)), r.X + pad, y + 10, Theme.TextFaint);
     }
 }

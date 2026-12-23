@@ -30,6 +30,7 @@
   <ItemGroup>
     <None Include="assets\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Remove="devdata\**" />
+    <EmbeddedResource Include="Ui\atlas.png" LogicalName="atlas.png" />
   </ItemGroup>
 
   <!--

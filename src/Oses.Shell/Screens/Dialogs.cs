@@ -11,7 +11,7 @@ internal class Dialog : Screen
     private readonly string _text;
     private readonly string[] _buttons;
     private readonly Action<int>? _onResult;
-    private readonly Color _accent;
+    private readonly bool _danger;
     private int _selected;
     private Rectangle[] _buttonRects = [];
 
@@ -22,7 +22,7 @@ internal class Dialog : Screen
         _text = text;
         _buttons = buttons;
         _onResult = onResult;
-        _accent = danger ? Theme.Danger : Theme.Accent;
+        _danger = danger;
         _selected = initial;
     }
 
@@ -64,34 +64,37 @@ internal class Dialog : Screen
 
     public override void Draw()
     {
-        const float w = 560;
-        float textW = w - 64;
-        List<string> lines = Ui.Draw.Wrap(Fonts.Body, _text, textW);
-        float textH = lines.Count * (Fonts.Body.Size + 7);
-        float h = 32 + Fonts.Title.Size + 16 + textH + 28 + 52 + 28;
-        var r = new Rectangle((Theme.Width - w) / 2, MathF.Max(60, (Theme.Height - Theme.HintBarHeight - h) / 2), w, h);
-        Ui.Draw.Panel(r, 16, Theme.Panel);
-        Ui.Draw.PanelOutline(r, 16, 1.5f, Theme.Separator);
+        const float w = 600, pad = 32, buttonH = 54, gap = 14;
+        const float textW = w - 2 * pad;
+        // A long title (the name of a game) goes to a second line rather than being cut.
+        List<string> title = Ui.Draw.Wrap(Fonts.Title, _title, textW);
+        List<string> lines = _text.Length > 0 ? Ui.Draw.Wrap(Fonts.Small, _text, textW) : [];
+        float titleLine = Fonts.Title.Size + 2, textLine = Fonts.Small.Size + 6;
+        float h = 26 + title.Count * titleLine + 14 + lines.Count * textLine + 20 + buttonH + 28;
+        var r = new Rectangle((Theme.Width - w) / 2, MathF.Round(MathF.Max(6, (Theme.BodyHeight - h) / 2)), w, h);
+        Ui.Draw.DialogPanel(r);
 
-        float y = r.Y + 32;
-        Ui.Draw.TextFit(Fonts.Title, _title, r.X + 32, y, textW, Theme.Text);
-        y += Fonts.Title.Size + 16;
-        for (int i = 0; i < lines.Count; i++)
-            Ui.Draw.Text(Fonts.Body, lines[i], r.X + 32, y + i * (Fonts.Body.Size + 7), Theme.TextDim);
-        y += textH + 28;
+        float y = r.Y + 26;
+        foreach (string line in title)
+        {
+            Ui.Draw.Text(Fonts.Title, line, r.X + pad, y, Theme.Text);
+            y += titleLine;
+        }
+        y += 14;
+        foreach (string line in lines)
+        {
+            Ui.Draw.Text(Fonts.Small, line, r.X + pad, y, Theme.TextDim);
+            y += textLine;
+        }
+        y += 20;
 
-        float bw = _buttons.Length == 1 ? 180 : (w - 64 - 16) / 2;
+        float bw = _buttons.Length == 1 ? 200 : (textW - gap * (_buttons.Length - 1)) / _buttons.Length;
         _buttonRects = new Rectangle[_buttons.Length];
-        float bx = r.X + r.Width - 32 - (bw * _buttons.Length + 16 * (_buttons.Length - 1));
+        float bx = r.X + w - pad - (bw * _buttons.Length + gap * (_buttons.Length - 1));
         for (int i = 0; i < _buttons.Length; i++)
         {
-            var b = new Rectangle(bx + i * (bw + 16), y, bw, 52);
-            _buttonRects[i] = b;
-            bool sel = i == _selected;
-            bool primary = i == _buttons.Length - 1 && _buttons.Length > 1;
-            Ui.Draw.Panel(b, 10, sel ? (primary ? _accent : Theme.Accent) : Theme.PanelHover);
-            if (sel) Ui.Draw.PanelOutline(b, 10, 2, Theme.Text);
-            Ui.Draw.TextCentered(Fonts.BodyBold, _buttons[i], b, Theme.Text);
+            _buttonRects[i] = new Rectangle(bx + i * (bw + gap), y, bw, buttonH);
+            Ui.Draw.Button(_buttonRects[i], _buttons[i], i == _selected, danger: _danger && i > 0 && i == _buttons.Length - 1);
         }
     }
 }
@@ -108,11 +111,10 @@ internal sealed class BusyOverlay : Screen
 
     public override void Draw()
     {
-        float w = MathF.Max(320, Ui.Draw.Width(Fonts.Body, _text) + 140);
-        var r = new Rectangle((Theme.Width - w) / 2, 180, w, 96);
-        Ui.Draw.Panel(r, 16, Theme.Panel);
-        Ui.Draw.PanelOutline(r, 16, 1.5f, Theme.Separator);
-        Ui.Draw.Spinner(r.X + 52, r.Y + r.Height / 2, 18, App.Now, Theme.Accent);
-        Ui.Draw.Text(Fonts.Body, _text, r.X + 92, r.Y + (r.Height - Fonts.Body.Size) / 2 - 1, Theme.Text);
+        float w = MathF.Max(320, Ui.Draw.Width(Fonts.Body, _text) + 124);
+        var r = new Rectangle(MathF.Round((Theme.Width - w) / 2), 172, w, 92);
+        Ui.Draw.DialogPanel(r);
+        Ui.Draw.Spinner(r.X + 50, r.Y + r.Height / 2, 18, App.Now, Theme.Accent);
+        Ui.Draw.TextMid(Fonts.Body, _text, r.X + 86, r.Y + r.Height / 2, Theme.Text);
     }
 }

@@ -18,6 +18,8 @@ internal sealed class InputFrame
     /// <summary>Where the current touch started (valid while <see cref="PointerDown"/> or on the tick of a tap).</summary>
     public Vector2 PointerStart;
     public bool PointerDown;
+    /// <summary>How far the current touch has moved from its start.</summary>
+    public Vector2 Swipe;
     /// <summary>Vertical drag this tick in pixels (positive: finger moved down) — scrolls lists.</summary>
     public float DragY;
     /// <summary>Text typed on a physical keyboard (PC).</summary>
@@ -145,6 +147,7 @@ internal sealed class InputReader
         _pointerWasDown = pointerDown;
         f.PointerDown = pointerDown;
         f.PointerStart = _pointerStart;
+        f.Swipe = pointerDown ? pos - _pointerStart : default;
 
         float wheel = Raylib.GetMouseWheelMove();
         if (wheel != 0) f.DragY += wheel * 60;

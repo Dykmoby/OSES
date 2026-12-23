@@ -11,9 +11,8 @@ namespace Oses.Shell.Screens;
 /// </summary>
 internal sealed class WifiScreen : Screen
 {
-    private const float HeaderH = 44;
-    private readonly ListView _list = new(new Rectangle(Theme.Margin, Theme.ContentTop + HeaderH + 4, Theme.Width - 2 * Theme.Margin,
-        Theme.ContentBottom - Theme.ContentTop - HeaderH - 4), 50);
+    private const float HeaderH = 34;
+    private readonly ListView _list = new(Theme.ListArea(HeaderH), Theme.RowHeight);
     private IReadOnlyList<WifiNetwork> _networks = [];
     private bool _scanning;
     /// <summary>Number of the current scan; a scan stops when this moves on.</summary>
@@ -183,28 +182,24 @@ internal sealed class WifiScreen : Screen
     public override void Draw()
     {
         var st = App.Status.Current;
-        float hy = Theme.ContentTop + 6;
-        string current = st.Wifi.State == "connected" && st.Wifi.Ssid != null ? $"{S.WifiCurrent} «{st.Wifi.Ssid}»" : S.WifiNotConnected;
-        Ui.Draw.TextFit(Fonts.Body, current, Theme.Margin + 4, hy + 6, 560, Theme.TextDim);
+        Rectangle area = Theme.Content;
+        float hy = area.Y + 13, headRight = area.X + area.Width - 16;
         if (_scanning)
         {
-            Ui.Draw.Spinner(Theme.Width - Theme.Margin - 14, hy + 17, 12, App.Now, Theme.Accent);
-            Ui.Draw.TextRight(Fonts.Small, S.WifiScanning, Theme.Width - Theme.Margin - 36, hy + 8, Theme.TextDim);
+            Ui.Draw.Spinner(headRight - 11, hy, 11, App.Now, Theme.Accent);
+            headRight -= 32;
+            headRight -= Ui.Draw.TextMidRight(Fonts.Small, S.WifiScanning, headRight, hy, Theme.TextDim) + 20;
         }
+        string current = st.Wifi.State == "connected" && st.Wifi.Ssid != null ? $"{S.WifiCurrent} «{st.Wifi.Ssid}»" : S.WifiNotConnected;
+        Ui.Draw.TextMid(Fonts.Small, current, area.X + 16, hy, Theme.TextDim, headRight - area.X - 16);
 
         if (_error != null)
         {
-            Ui.Draw.Paragraph(Fonts.Body, _error, Theme.Margin + 40, 200, Theme.Width - 2 * Theme.Margin - 80, Theme.Danger, center: true);
+            Ui.Draw.Paragraph(Fonts.Small, _error, area.X + 40, 200, area.Width - 80, Theme.Danger, center: true);
             return;
         }
-        if (_note)
-            Ui.Draw.TextCentered(Fonts.Body, S.WifiBlankNote, new Rectangle(0, Theme.ContentBottom - 44, Theme.Width, 40), Theme.Warning);
-        if (_networks.Count == 0)
-        {
-            if (!_scanning)
-                Ui.Draw.TextCentered(Fonts.Body, S.WifiNoNetworks, new Rectangle(0, 200, Theme.Width, 40), Theme.TextDim);
-            return;
-        }
+        if (_networks.Count == 0 && !_scanning)
+            Ui.Draw.TextCentered(Fonts.Body, S.WifiNoNetworks, new Rectangle(area.X, 200, area.Width, 40), Theme.TextDim);
 
         _list.BeginClip();
         (int first, int last) = _list.VisibleRange();
@@ -212,33 +207,26 @@ internal sealed class WifiScreen : Screen
         {
             WifiNetwork n = _networks[i];
             Rectangle r = _list.RowRect(i);
-            var row = new Rectangle(r.X, r.Y + 3, r.Width - 12, r.Height - 6);
-            bool sel = i == _list.Selected;
-            Ui.Draw.Panel(row, 10, sel ? Theme.AccentDim : Theme.Panel);
-            if (sel) Ui.Draw.PanelOutline(row, 10, 2, Theme.Accent);
+            RowInk ink = Ui.Draw.Row(_list, i);
+            float cy = r.Y + r.Height / 2, x = r.X + 64, right = r.X + r.Width - 16;
+            Ui.Draw.WifiIcon(r.X + 31, cy, Ui.Draw.SignalBars(n.Signal), ink.Icon);
 
-            float cy = row.Y + row.Height / 2;
-            Ui.Draw.WifiIcon(row.X + 14, cy + 9, 24, Ui.Draw.SignalBars(n.Signal), Theme.Text, Theme.Separator);
-            float right = row.X + row.Width - 16;
-
+            // Lock and check mark have their own columns, so they line up from row to row.
+            if (n.InUse) Icons.Draw(Icon.Check, right - 12, cy, ink.Status(Theme.Success));
+            else if (n.Secured) Icons.Draw(Icon.Lock, right - 12, cy, ink.Faint);
+            right -= 34;
             string? tag = n.InUse ? S.WifiConnected : n.SavedUuid != null ? S.WifiSaved : !n.Secured ? S.WifiOpen : null;
-            if (n.InUse)
-            {
-                Ui.Draw.CheckMark(right - 10, cy, 18, Theme.Success);
-                right -= 30;
-            }
             if (tag != null)
-            {
-                Ui.Draw.TextRight(Fonts.Small, tag, right, cy - Fonts.Small.Size / 2f - 1, n.InUse ? Theme.Success : Theme.TextDim);
-                right -= Ui.Draw.Width(Fonts.Small, tag) + 14;
-            }
-            if (n.Secured)
-            {
-                Ui.Draw.Lock(right - 18, cy - 10, 18, Theme.TextDim);
-                right -= 30;
-            }
-            Ui.Draw.TextFit(Fonts.Body, n.Ssid, row.X + 52, cy - Fonts.Body.Size / 2f - 1, right - row.X - 60, Theme.Text);
+                right -= Ui.Draw.TextMidRight(Fonts.Small, tag, right, cy, n.InUse ? ink.Status(Theme.Success) : ink.Value) + 16;
+            Ui.Draw.TextMid(Fonts.BodyBold, n.Ssid, x, cy, ink.Text, right - x);
         }
         _list.EndClip();
+
+        if (_note)
+        {
+            var r = new Rectangle(area.X + 14, Theme.Panel.Y + Theme.Panel.Height - 68, area.Width - 28, 54);
+            Ui.Draw.DialogPanel(r);
+            Ui.Draw.TextCentered(Fonts.Small, S.WifiBlankNote, new Rectangle(r.X + 14, r.Y, r.Width - 28, r.Height), Theme.Text);
+        }
     }
 }

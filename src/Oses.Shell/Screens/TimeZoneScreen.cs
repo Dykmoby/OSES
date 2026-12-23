@@ -11,9 +11,8 @@ internal sealed class TimeZoneScreen : Screen
     private sealed record Zone(string Id, string Name);
     private sealed record Group(string Name, List<Zone> Zones);
 
-    private const float HeaderH = 40;
-    private readonly ListView _list = new(new Rectangle(Theme.Margin, Theme.ContentTop + HeaderH, Theme.Width - 2 * Theme.Margin,
-        Theme.ContentBottom - Theme.ContentTop - HeaderH), 46);
+    private const float HeaderH = 34;
+    private readonly ListView _list = new(Theme.ListArea(HeaderH), Theme.RowHeight);
     private string? _current;
     private List<Group> _groups = [];
     private Group? _open;
@@ -33,7 +32,7 @@ internal sealed class TimeZoneScreen : Screen
 
     public TimeZoneScreen(string? current) => _current = current;
 
-    public override string Title => _open == null ? S.TzTitle : $"{S.TzTitle}: {_open.Name}";
+    public override string Title => _open == null ? S.TzTitle : _open.Name;
     public override bool Animating => _loading;
 
     public override IReadOnlyList<Hint> Hints => [new(Glyph.Cross, S.Select, Act.Confirm), new(Glyph.Circle, S.Back, Act.Back)];
@@ -138,9 +137,9 @@ internal sealed class TimeZoneScreen : Screen
 
     public override void Draw()
     {
-        float hy = Theme.ContentTop + 4;
-        string cur = _current == null ? "" : $"{S.TzCurrent}: {DisplayName(_current)}";
-        Ui.Draw.TextFit(Fonts.Body, cur, Theme.Margin + 4, hy + 4, 700, Theme.TextDim);
+        Rectangle area = Theme.Content;
+        if (_current != null)
+            Ui.Draw.TextMid(Fonts.Small, $"{S.TzCurrent}: {DisplayName(_current)}", area.X + 16, area.Y + 13, Theme.TextDim, area.Width - 32);
 
         if (_loading)
         {
@@ -149,7 +148,7 @@ internal sealed class TimeZoneScreen : Screen
         }
         if (_error != null)
         {
-            Ui.Draw.Paragraph(Fonts.Body, _error, Theme.Margin + 40, 200, Theme.Width - 2 * Theme.Margin - 80, Theme.Danger, center: true);
+            Ui.Draw.Paragraph(Fonts.Small, _error, area.X + 40, 200, area.Width - 80, Theme.Danger, center: true);
             return;
         }
 
@@ -158,32 +157,30 @@ internal sealed class TimeZoneScreen : Screen
         for (int i = first; i <= last; i++)
         {
             Rectangle r = _list.RowRect(i);
-            var row = new Rectangle(r.X, r.Y + 2, r.Width - 12, r.Height - 4);
-            bool sel = i == _list.Selected;
-            Ui.Draw.Panel(row, 8, sel ? Theme.AccentDim : Theme.Panel);
-            if (sel) Ui.Draw.PanelOutline(row, 8, 2, Theme.Accent);
-            float ty = row.Y + (row.Height - Fonts.Body.Size) / 2 - 1;
-
+            RowInk ink = Ui.Draw.Row(_list, i);
+            float cy = r.Y + r.Height / 2, x = r.X + 16, right = r.X + r.Width - 16;
+            string name;
+            bool current;
             if (_open == null)
             {
                 Group g = _groups[i];
-                Ui.Draw.Text(Fonts.Body, g.Name, row.X + 16, ty, Theme.Text);
-                Ui.Draw.Chevron(row.X + row.Width - 20, row.Y + row.Height / 2, 14, Theme.TextDim);
-                Ui.Draw.TextRight(Fonts.Small, g.Zones.Count.ToString(), row.X + row.Width - 40, ty + 2, Theme.TextFaint);
-                if (g.Zones.Any(z => z.Id == _current))
-                    Ui.Draw.CheckMark(row.X + row.Width - 90, row.Y + row.Height / 2, 16, Theme.Success);
+                name = g.Name;
+                current = g.Zones.Any(z => z.Id == _current);
+                Icons.Draw(Icon.Chevron, right - 9, cy, ink.Faint);
+                right -= 34;
+                Ui.Draw.TextMidRight(Fonts.Body, g.Zones.Count.ToString(), right, cy, ink.Value);
+                right -= 62;
             }
             else
             {
                 Zone z = _open.Zones[i];
-                bool isCurrent = z.Id == _current;
-                float right = row.X + row.Width - 16;
-                string off = Offset(z.Id);
-                Ui.Draw.TextRight(Fonts.Body, off, right, ty, Theme.TextDim);
-                right -= 110;
-                if (isCurrent) Ui.Draw.CheckMark(right, row.Y + row.Height / 2, 16, Theme.Success);
-                Ui.Draw.TextFit(Fonts.Body, z.Name, row.X + 16, ty, right - row.X - 40, Theme.Text);
+                name = z.Name;
+                current = z.Id == _current;
+                Ui.Draw.TextMidRight(Fonts.Body, Offset(z.Id), right, cy, ink.Value);
+                right -= 124;
             }
+            if (current) Icons.Draw(Icon.Check, right - 12, cy, ink.Icon);
+            Ui.Draw.TextMid(Fonts.BodyBold, name, x, cy, ink.Text, right - 34 - x);
         }
         _list.EndClip();
     }

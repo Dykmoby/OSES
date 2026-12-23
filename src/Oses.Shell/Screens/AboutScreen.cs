@@ -36,18 +36,15 @@ internal sealed class AboutScreen : Screen
 
     public override void Draw()
     {
-        float y = Theme.ContentTop + 16;
-        var panel = new Rectangle(Theme.Margin, y, Theme.Width - 2 * Theme.Margin, _rows.Count * 52 + 16);
-        Ui.Draw.Panel(panel, 14, Theme.Panel);
-        y += 8;
+        Rectangle area = Theme.Content;
+        const float rowH = Theme.RowHeight;
         for (int i = 0; i < _rows.Count; i++)
         {
-            float ty = y + (52 - Fonts.Body.Size) / 2f - 1;
-            Ui.Draw.Text(Fonts.Body, _rows[i].Key, panel.X + 24, ty, Theme.TextDim);
-            Ui.Draw.TextRight(Fonts.BodyBold, Ui.Draw.Ellipsize(Fonts.BodyBold, _rows[i].Value, 430), panel.X + panel.Width - 24, ty, Theme.Text);
+            float cy = area.Y + 9 + i * rowH + rowH / 2;
+            float keyW = Ui.Draw.TextMid(Fonts.Body, _rows[i].Key, area.X + 16, cy, Theme.TextDim);
+            Ui.Draw.TextMidRight(Fonts.Body, _rows[i].Value, area.X + area.Width - 16, cy, Theme.Text, area.Width - 32 - keyW - 24);
             if (i < _rows.Count - 1)
-                Raylib.DrawRectangle((int)panel.X + 24, (int)(y + 52), (int)panel.Width - 48, 1, Theme.Separator);
-            y += 52;
+                Raylib.DrawRectangle((int)area.X, (int)(cy + rowH / 2) - 1, (int)area.Width, 1, Theme.Separator);
         }
     }
 

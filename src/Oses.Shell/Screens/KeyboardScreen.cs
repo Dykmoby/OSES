@@ -31,7 +31,7 @@ internal sealed class KeyboardScreen : Screen
     private int _row, _col;
     private List<List<(Key Key, Rectangle Rect)>> _layout = [];
 
-    private const float KbTop = 170, KbLeft = 20, KbWidth = 760, KeyH = 46, KeyGap = 6;
+    private const float KbTop = 156, KbLeft = 38, KbWidth = 724, KeyH = 46, KeyGap = 6;
 
     public KeyboardScreen(string title, string prompt, string initial, int maxLength, Action<string> onDone, bool russianFirst = false)
     {
@@ -55,7 +55,6 @@ internal sealed class KeyboardScreen : Screen
         new(Glyph.L1, S.HintShift, Act.L1),
         new(Glyph.Triangle, S.HintSpace, Act.Triangle),
         new(Glyph.Square, S.HintErase, Act.Square),
-        new(Glyph.Cross, S.HintType, Act.Confirm),
     ];
 
     private void Build()
@@ -65,8 +64,8 @@ internal sealed class KeyboardScreen : Screen
         rows.Add(Digits.Select(c => new Key(K.Char, c.ToString())).ToList());
         foreach (string line in letters)
             rows.Add(line.Select(c => new Key(K.Char, (_shift && !_symbols ? char.ToUpperInvariant(c) : c).ToString())).ToList());
-        rows[^1].Insert(0, new Key(K.Shift, "⇧", 1.5f));
-        rows[^1].Add(new Key(K.Backspace, "⌫", 1.5f));
+        rows[^1].Insert(0, new Key(K.Shift, "", 1.5f));
+        rows[^1].Add(new Key(K.Backspace, "", 1.5f));
         rows.Add(
         [
             new Key(K.Lang, _russian ? S.KeyLangEn : S.KeyLangRu, 1.6f),
@@ -192,23 +191,22 @@ internal sealed class KeyboardScreen : Screen
     public override void Draw()
     {
         // Prompt and text field.
-        Ui.Draw.TextFit(Fonts.Body, _prompt, KbLeft + 4, Theme.ContentTop + 10, KbWidth - 90, Theme.TextDim);
-        var field = new Rectangle(KbLeft, Theme.ContentTop + 42, KbWidth, 56);
-        Ui.Draw.Panel(field, 10, Theme.Panel);
-        Ui.Draw.PanelOutline(field, 10, 2, Theme.Accent);
-        UiFont f = Fonts.Title;
+        const float promptY = 75;
+        float countW = Ui.Draw.TextMidRight(Fonts.Small, $"{_text.Length}/{_maxLength}", KbLeft + KbWidth - 4, promptY, Theme.TextFaint);
+        Ui.Draw.TextMid(Fonts.Small, _prompt, KbLeft + 4, promptY, Theme.TextDim, KbWidth - countW - 30);
+        var field = new Rectangle(KbLeft, 94, KbWidth, 50);
+        Ui.Draw.Panel(field, 10, Theme.Accent);
+        Ui.Draw.Panel(new Rectangle(field.X + 2, field.Y + 2, field.Width - 4, field.Height - 4), 8, Theme.Ink);
+        UiFont f = Fonts.BodyBold;
         // Show the end of the text when it is longer than the field.
         string shown = _text;
         float maxW = field.Width - 40;
         while (shown.Length > 0 && Ui.Draw.Width(f, shown) > maxW) shown = shown[1..];
         if (shown.Length < _text.Length) shown = "…" + shown[1..];
         float tx = field.X + 16;
-        float ty = field.Y + (field.Height - f.Size) / 2 - 1;
-        Ui.Draw.Text(f, shown, tx, ty, Theme.Text);
+        Ui.Draw.TextMid(f, shown, tx, field.Y + field.Height / 2, Theme.Text);
         float caretX = tx + Ui.Draw.Width(f, shown) + 2;
-        Raylib.DrawRectangle((int)caretX, (int)field.Y + 12, 2, (int)field.Height - 24, Theme.Accent);
-        string count = $"{_text.Length}/{_maxLength}";
-        Ui.Draw.TextRight(Fonts.Small, count, field.X + field.Width - 4, Theme.ContentTop + 13, Theme.TextFaint);
+        Raylib.DrawRectangle((int)caretX, (int)field.Y + 11, 3, (int)field.Height - 22, Theme.Accent);
 
         // Keys.
         for (int r = 0; r < _layout.Count; r++)
@@ -217,13 +215,15 @@ internal sealed class KeyboardScreen : Screen
             {
                 (Key k, Rectangle rect) = _layout[r][c];
                 bool sel = r == _row && c == _col;
-                bool special = k.Kind != K.Char && k.Kind != K.Space;
-                Color bg = sel ? Theme.Accent : k.Kind == K.Done ? Theme.AccentDim : special ? Theme.PanelHover : Theme.Panel;
-                if (k.Kind == K.Shift && _shift && !sel) bg = Theme.AccentDim;
-                Ui.Draw.Panel(rect, 8, bg);
-                if (sel) Ui.Draw.PanelOutline(rect, 8, 2, Theme.Text);
-                UiFont kf = k.Kind == K.Char ? Fonts.Title : Fonts.Body;
-                Ui.Draw.TextCentered(kf, k.Label, rect, Theme.Text);
+                bool on = k.Kind == K.Shift && _shift;
+                bool letter = k.Kind is K.Char or K.Space;
+                Color back = sel ? Theme.Accent : on ? Theme.TextDim : letter ? Theme.Raised : Theme.Separator;
+                Color ink = sel ? Theme.OnAccent : on ? Theme.Ink : letter ? Theme.Text : Theme.Accent;
+                Ui.Draw.Panel(rect, 8, back);
+                if (k.Kind is K.Shift or K.Backspace)
+                    Icons.Draw(k.Kind == K.Shift ? Icon.Shift : Icon.Backspace, rect.X + rect.Width / 2, rect.Y + rect.Height / 2, ink);
+                else
+                    Ui.Draw.TextCentered(k.Kind == K.Char ? Fonts.BodyBold : Fonts.SmallBold, k.Label, rect, ink);
             }
         }
     }

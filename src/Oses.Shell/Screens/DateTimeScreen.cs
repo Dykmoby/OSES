@@ -84,43 +84,39 @@ internal sealed class DateTimeScreen : Screen
 
     public override void Draw()
     {
-        Ui.Draw.Paragraph(Fonts.Body, S.DtHint, Theme.Margin + 8, Theme.ContentTop + 16, Theme.Width - 2 * Theme.Margin - 16, Theme.TextDim);
+        Rectangle area = Theme.Content;
+        Ui.Draw.TextMid(Fonts.Small, S.DtHint, area.X + 16, area.Y + 13, Theme.TextDim, area.Width - 32);
 
         string[] values = [_day.ToString("00"), _month.ToString("00"), _year.ToString(), _hour.ToString("00"), _minute.ToString("00")];
-        float[] widths = [96, 96, 150, 96, 96];
+        float[] widths = [100, 100, 180, 100, 100];
         string[] seps = [".", ".", "", ":", ""];
-        float gapAfterDate = 56;
-        float total = widths.Sum() + 4 * 30 + gapAfterDate - 30;
-        float x = (Theme.Width - total) / 2;
-        float y = 212;
+        const float gap = 26, gapAfterDate = 40, h = 84, y = 190;
+        float x = (Theme.Width - (widths.Sum() + 3 * gap + gapAfterDate)) / 2;
         for (int i = 0; i < 5; i++)
         {
-            var r = new Rectangle(x, y, widths[i], 84);
+            var r = new Rectangle(x, y, widths[i], h);
             _fieldRects[i] = r;
             bool sel = i == _field;
-            Ui.Draw.Panel(r, 12, sel ? Theme.AccentDim : Theme.Panel);
-            if (sel) Ui.Draw.PanelOutline(r, 12, 2.5f, Theme.Accent);
-            Ui.Draw.TextCentered(Fonts.Big, values[i], r, Theme.Text);
-            Ui.Draw.TextCentered(Fonts.Small, S.DtFields[i], new Rectangle(r.X - 10, r.Y - 30, r.Width + 20, 22), sel ? Theme.Text : Theme.TextDim);
+            Ui.Draw.Panel(r, 10, sel ? Theme.Accent : Theme.Raised);
+            Ui.Draw.TextCentered(Fonts.Big, values[i], r, sel ? Theme.OnAccent : Theme.Text);
+            Ui.Draw.TextCentered(Fonts.Small, S.DtFields[i], new Rectangle(r.X - 12, 104, r.Width + 24, 26), sel ? Theme.Text : Theme.TextDim);
 
             // Touch arrows above and below the field.
-            _upRects[i] = new Rectangle(r.X, r.Y - 72, r.Width, 40);
-            _downRects[i] = new Rectangle(r.X, r.Y + r.Height + 2, r.Width, 40);
+            _upRects[i] = new Rectangle(r.X, y - 54, r.Width, 48);
+            _downRects[i] = new Rectangle(r.X, y + h + 6, r.Width, 48);
             float cx = r.X + r.Width / 2;
-            Color ac = sel ? Theme.Text : Theme.TextFaint;
-            float ut = r.Y - 58;
-            Raylib.DrawTriangle(new(cx, ut), new(cx - 12, ut + 14), new(cx + 12, ut + 14), ac);
-            float dt = r.Y + r.Height + 12;
-            Raylib.DrawTriangle(new(cx - 12, dt), new(cx, dt + 14), new(cx + 12, dt), ac);
+            Color arrow = sel ? Theme.Accent : Theme.TextFaint;
+            float up = y - 32, down = y + h + 18;
+            Raylib.DrawTriangle(new(cx, up), new(cx - 13, up + 15), new(cx + 13, up + 15), arrow);
+            Raylib.DrawTriangle(new(cx - 13, down), new(cx, down + 15), new(cx + 13, down), arrow);
 
             x += widths[i];
             if (seps[i].Length > 0)
-                Ui.Draw.TextCentered(Fonts.Big, seps[i], new Rectangle(x, y, 30, 84), Theme.TextDim);
-            x += i == 2 ? gapAfterDate : 30;
+                Ui.Draw.TextCentered(Fonts.Big, seps[i], new Rectangle(x, y, gap, h), Theme.TextDim);
+            x += i == 2 ? gapAfterDate : gap;
         }
 
-        _applyRect = new Rectangle((Theme.Width - 240) / 2f, 360, 240, 52);
-        Ui.Draw.Panel(_applyRect, 10, Theme.Accent);
-        Ui.Draw.TextCentered(Fonts.BodyBold, S.DtApply, _applyRect, Theme.Text);
+        _applyRect = new Rectangle((Theme.Width - 240) / 2f, 350, 240, 54);
+        Ui.Draw.Button(_applyRect, S.DtApply, selected: true);
     }
 }

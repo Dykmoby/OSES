@@ -10,8 +10,11 @@ internal abstract class Screen
 {
     public App App { get; set; } = null!;
 
-    /// <summary>Title in the status bar (full screens).</summary>
+    /// <summary>Title in the status bar (full screens). Empty: the OSES lettering.</summary>
     public virtual string Title => "";
+
+    /// <summary>A full screen is drawn on the dark panel (<see cref="Theme.Content"/>), not on the console's body.</summary>
+    public virtual bool HasPanel => true;
 
     /// <summary>Overlays (dialogs) are drawn over the screen below them, dimmed.</summary>
     public virtual bool IsOverlay => false;

@@ -203,10 +203,13 @@ apply (загрузка, выход 10, `oses-rollback`, `deploy --start`), и �
 
 ```json
 { "updateUrl": "https://github.com/Dykmoby/OSES/releases/latest/download/manifest.json",
-  "language": "ru", "volume": 80, "screensaver": "random" }
+  "language": "ru", "volume": 80, "screensaver": "random", "palette": "lemon" }
 ```
 
 `screensaver`: `random` (по умолчанию, каждый раз другая), `stars`, `logo`, `clock`, `rain` или `lava`.
+
+`palette`: цвет меню оболочки — `lemon` (по умолчанию), `mandarin`, `watermelon`, `sakura`, `grape`, `ocean`, `mint`,
+`retro` или `night`. Наборы цветов — `src/Oses.Shell/Ui/Palette.cs`, незнакомое значение читается как `lemon`.
 
 Неизвестные поля сохранять как есть. Нет файла — значения по умолчанию.
 

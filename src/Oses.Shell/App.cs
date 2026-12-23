@@ -110,13 +110,16 @@ internal sealed class App : IDisposable
         // Warnings only with --verbose: raylib DRM prints the same harmless ones on every start (card probing,
         // GetCurrentMonitor/SetWindowPosition not implemented), which would fill the journal.
         Raylib.SetTraceLogLevel(_options.Verbose ? TraceLogLevel.Info : TraceLogLevel.Error);
-        Raylib.SetConfigFlags(GamepadLayout.IsDrm ? 0 : ConfigFlags.VSyncHint);
+        // The case, the cartridges and the panels are plain shapes: 4x MSAA smooths their edges (VideoCore IV can).
+        Raylib.SetConfigFlags(GamepadLayout.IsDrm ? ConfigFlags.Msaa4xHint : ConfigFlags.Msaa4xHint | ConfigFlags.VSyncHint);
         Raylib.InitWindow(Theme.Width, Theme.Height, "OSES");
         Raylib.SetExitKey(KeyboardKey.Null);
         Raylib.SetTargetFPS(60);
         if (GamepadLayout.IsDrm) Raylib.HideCursor();
         Log.Info($"window ready at {Now * 1000:0} ms (since App created)");
 
+        Theme.Use(PaletteConfig.Load());
+        Icons.Load();
         Fonts.Load();
         Log.Info($"fonts loaded at {Now * 1000:0} ms");
         // SDL mappings matter only for raylib desktop (GLFW); on DRM SetGamepadMappings is a stub.
@@ -289,11 +292,13 @@ internal sealed class App : IDisposable
 
     private void DrawFrame()
     {
-        Raylib.ClearBackground(Theme.Background);
         int baseIndex = _stack.FindLastIndex(s => !s.IsOverlay);
         if (baseIndex < 0) baseIndex = 0;
         Screen baseScreen = _stack[baseIndex];
 
+        Raylib.ClearBackground(Theme.Ink);
+        Raylib.DrawRectangleGradientV(0, 0, Theme.Width, Theme.BodyHeight, Theme.Palette.BodyTop, Theme.Palette.BodyBottom);
+        if (baseScreen.HasPanel) Draw.InsetPanel(Theme.Panel, 16);
         baseScreen.Draw();
         DrawStatusBar(baseScreen.Title);
         _hintRects.Clear();
@@ -313,72 +318,68 @@ internal sealed class App : IDisposable
         if (_toast != null) DrawToast(_toast);
     }
 
+    /// <summary>On the console's body: the title (or the OSES lettering without one), Wi-Fi, battery and time.</summary>
     private void DrawStatusBar(string title)
     {
-        Raylib.DrawRectangle(0, 0, Theme.Width, Theme.StatusBarHeight, Theme.BarBackground);
-        Raylib.DrawRectangle(0, Theme.StatusBarHeight - 1, Theme.Width, 1, Theme.Separator);
-        Draw.Text(Fonts.Title, title, Theme.Margin, (Theme.StatusBarHeight - Fonts.Title.Size) / 2f - 1, Theme.Text);
-
         OsesStatus st = Status.Current;
+        const float cy = Theme.StatusY;
         float right = Theme.Width - Theme.Margin;
-        float cy = Theme.StatusBarHeight / 2f;
 
-        string time = st.Time.ToString("HH:mm");
-        Draw.TextRight(Fonts.BodyBold, time, right, cy - Fonts.BodyBold.Size / 2f - 1, Theme.Text);
-        right -= Draw.Width(Fonts.BodyBold, "00:00") + 18;
+        Draw.TextMidRight(Fonts.Clock, st.Time.ToString("HH:mm"), right, cy, Theme.OnBody);
+        right -= Draw.Width(Fonts.Clock, "00:00") + 20;
 
         if (st.Battery is { } bat)
         {
-            string pct = $"{bat.Percent}%";
-            Draw.TextRight(Fonts.Small, pct, right, cy - Fonts.Small.Size / 2f - 1, Theme.Text);
-            right -= Draw.Width(Fonts.Small, pct) + 6;
-            Draw.BatteryIcon(right - 30, cy - 8, 27, 16, bat.Percent, bat.Charging == true);
-            right -= 30 + 18;
+            right -= Draw.TextMidRight(Fonts.SmallBold, $"{bat.Percent}%", right, cy, Theme.OnBody) + 7 + 30;
+            Draw.BatteryIcon(right, cy, bat.Percent, bat.Charging == true, Theme.OnBody);
+            right -= 18;
         }
 
-        string? wifiText;
-        int bars;
-        switch (st.Wifi.State)
+        (string? wifiText, int bars) = st.Wifi.State switch
         {
-            case "connected": wifiText = st.Wifi.Ssid; bars = Draw.SignalBars(st.Wifi.Signal); break;
-            case "disconnected": wifiText = S.WifiOff; bars = 0; break;
-            default: wifiText = null; bars = -1; break;
-        }
-        if (wifiText != null)
+            "connected" => (st.Wifi.Ssid, Draw.SignalBars(st.Wifi.Signal)),
+            "disconnected" => (S.WifiOff, 0),
+            _ => (null, -1),
+        };
+        if (wifiText != null) right -= Draw.TextMidRight(Fonts.SmallBold, wifiText, right, cy, Theme.OnBody, 190) + 7;
+        Draw.WifiIcon(right - 12, cy, bars, Theme.OnBody);
+        right -= 24 + 20;
+
+        if (title.Length > 0)
         {
-            string fitted = Draw.Ellipsize(Fonts.Small, wifiText, 190);
-            Draw.TextRight(Fonts.Small, fitted, right, cy - Fonts.Small.Size / 2f - 1, st.Wifi.State == "connected" ? Theme.TextDim : Theme.TextFaint);
-            right -= Draw.Width(Fonts.Small, fitted) + 8;
+            Draw.TextMid(Fonts.Title, title, Theme.Margin, cy, Theme.OnBody, right - Theme.Margin);
+            return;
         }
-        Draw.WifiIcon(right - 24, cy + 9, 24, bars, Theme.Text, Theme.Separator);
+        Icons.Logo(Theme.Margin, 16, Theme.Palette.BodyHighlight);
+        Icons.Logo(Theme.Margin, 14, Theme.Palette.Engraving);
     }
 
     private void DrawHintBar(IReadOnlyList<Hint> hints)
     {
-        int y = Theme.Height - Theme.HintBarHeight;
-        Raylib.DrawRectangle(0, y, Theme.Width, Theme.HintBarHeight, Theme.BarBackground);
-        Raylib.DrawRectangle(0, y, Theme.Width, 1, Theme.Separator);
-        float x = Theme.Width - Theme.Margin;
-        float cy = y + Theme.HintBarHeight / 2f;
+        const int y = Theme.BodyHeight;
+        const float cy = y + Theme.HintBarHeight / 2f;
+        const float labelGap = 9;
         UiFont f = Fonts.Small;
-        // Right to left, like console UIs: the first hint ends up at the right edge.
-        for (int i = 0; i < hints.Count; i++)
+        Raylib.DrawRectangle(0, y, Theme.Width, Theme.HintBarHeight, Theme.Ink);
+
+        // Right to left, like console UIs: the first hint ends up at the right edge. Many hints stand closer.
+        float widths = hints.Sum(h => Draw.GlyphWidth(GamepadLayout.Shown(h.Glyph)) + labelGap + Draw.Width(f, h.Label));
+        float gap = hints.Count < 2 ? 0 : Math.Clamp((Theme.Width - 2 * Theme.Margin - widths) / (hints.Count - 1), 8, 30);
+        float x = Theme.Width - Theme.Margin;
+        foreach (Hint h in hints)
         {
-            Hint h = hints[i];
-            float tw = Draw.Width(f, h.Label);
+            float end = x;
             Glyph glyph = GamepadLayout.Shown(h.Glyph);
-            float gw = Draw.GlyphWidth(glyph);
-            float start = x - tw - 8 - gw;
-            Draw.ButtonGlyph(glyph, Draw.IsPill(glyph) ? start + 11 : start + gw / 2, cy);
-            Draw.Text(f, h.Label, x - tw, cy - f.Size / 2f - 1, Theme.Text);
-            _hintRects.Add((new Rectangle(start - 8, y, x - start + 16, Theme.HintBarHeight), h.Action));
-            x = start - 26;
+            x -= Draw.TextMidRight(f, h.Label, x, cy, Theme.Text) + labelGap + Draw.GlyphWidth(glyph);
+            Draw.ButtonGlyph(glyph, x, cy);
+            _hintRects.Add((new Rectangle(x - gap / 2, y, end - x + gap, Theme.HintBarHeight), h.Action));
+            x -= gap;
         }
     }
 
     private void HandleHintTaps(InputFrame input)
     {
-        if (input.Tap is not { } tap || tap.Y < Theme.Height - Theme.HintBarHeight) return;
+        if (input.Tap is not { } tap || tap.Y < Theme.BodyHeight) return;
         foreach ((Rectangle r, Act a) in _hintRects)
         {
             if (Raylib.CheckCollisionPointRec(tap, r))
@@ -391,14 +392,14 @@ internal sealed class App : IDisposable
         input.Tap = null; // taps on the empty part of the bar do nothing
     }
 
-    private void DrawToast(string text)
+    private static void DrawToast(string text)
     {
-        UiFont f = Fonts.Body;
-        float w = MathF.Min(Draw.Width(f, text) + 40, Theme.Width - 80);
-        var r = new Rectangle((Theme.Width - w) / 2, Theme.Height - Theme.HintBarHeight - 64, w, 48);
-        Draw.Panel(r, 12, Theme.PanelHover);
-        Draw.PanelOutline(r, 12, 1, Theme.Separator);
-        Draw.TextCentered(f, text, new Rectangle(r.X + 20, r.Y, r.Width - 40, r.Height), Theme.Text);
+        UiFont f = Fonts.SmallBold;
+        float w = MathF.Min(Draw.Width(f, text) + 48, Theme.Width - 60);
+        var r = new Rectangle((Theme.Width - w) / 2, Theme.BodyHeight - 66, w, 48);
+        Draw.Panel(new Rectangle(r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6), 15, Theme.Ink);
+        Draw.Panel(r, 12, Theme.Text);
+        Draw.TextCentered(f, text, new Rectangle(r.X + 20, r.Y, r.Width - 40, r.Height), Theme.Ink);
     }
 
     public void Dispose()
@@ -406,6 +407,7 @@ internal sealed class App : IDisposable
         foreach (Screen s in _stack) s.OnClose();
         Status.Dispose();
         Fonts.Unload();
+        Icons.Unload();
         if (Raylib.IsWindowReady()) Raylib.CloseWindow();
     }
 }

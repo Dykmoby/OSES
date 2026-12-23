@@ -6,7 +6,7 @@ namespace Oses.Shell.Ui;
 /// <summary>
 /// Vertical list state: selection, scrolling (D-pad, L1/R1 pages, touch drag, wheel) and taps. Up on the first row
 /// goes to the last one and back, but only on a new press: holding the button stops at the end.
-/// The owner draws the rows using <see cref="RowRect"/> inside a scissor of <see cref="Area"/>.
+/// The owner draws the rows using <see cref="Draw.Row"/> between <see cref="BeginClip"/> and <see cref="EndClip"/>.
 /// </summary>
 internal sealed class ListView
 {
@@ -16,13 +16,16 @@ internal sealed class ListView
     public int Selected;
     public float Scroll;
 
+    /// <summary>Free space kept under the selected row, so it does not touch the edge of the panel.</summary>
+    private const float BottomPadding = 10;
+
     public ListView(Rectangle area, float rowHeight)
     {
         Area = area;
         RowHeight = rowHeight;
     }
 
-    public float ContentHeight => Count * RowHeight;
+    public float ContentHeight => Count * RowHeight + BottomPadding;
     private float MaxScroll => MathF.Max(0, ContentHeight - Area.Height);
     private int PageRows => Math.Max(1, (int)(Area.Height / RowHeight) - 1);
 
@@ -89,7 +92,7 @@ internal sealed class ListView
         Selected = Math.Clamp(Selected, 0, Count - 1);
         float top = Selected * RowHeight;
         if (top < Scroll) Scroll = top;
-        else if (top + RowHeight > Scroll + Area.Height) Scroll = top + RowHeight - Area.Height;
+        else if (top + RowHeight + BottomPadding > Scroll + Area.Height) Scroll = top + RowHeight + BottomPadding - Area.Height;
         Scroll = Math.Clamp(Scroll, 0, MaxScroll);
     }
 
@@ -99,7 +102,8 @@ internal sealed class ListView
     public void EndClip(bool scrollBar = true)
     {
         Raylib.EndScissorMode();
+        if (Scroll > 0) Raylib.DrawRectangle((int)Area.X, (int)Area.Y, (int)Area.Width, 1, Theme.Separator); // rows go on above
         if (scrollBar)
-            Draw.ScrollBar(new Rectangle(Area.X + Area.Width + 4, Area.Y, 4, Area.Height), ContentHeight, Scroll);
+            Draw.ScrollBar(new Rectangle(Area.X + Area.Width + 8, Area.Y + 2, 6, Area.Height - 14), ContentHeight, Area.Height, Scroll);
     }
 }

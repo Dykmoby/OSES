@@ -1,14 +1,28 @@
 using System.Numerics;
+using Oses.Shell.Input;
 using Raylib_cs;
 
 namespace Oses.Shell.Ui;
 
 internal enum Glyph { Cross, Circle, Triangle, Square, Start, Select, L1, R1, L2, R2, L3, R3, DPad }
 
-/// <summary>Drawing helpers: text with ellipsis and wrapping, rounded panels, drawn icons and button glyphs.</summary>
+/// <summary>Colours of a list row: on the accent fill of the selected row only the dark ones are readable.</summary>
+internal readonly record struct RowInk(bool Selected)
+{
+    public Color Text => Selected ? Theme.OnAccent : Theme.Text;
+    public Color Value => Selected ? Theme.OnAccentDim : Theme.TextDim;
+    public Color Faint => Selected ? Theme.OnAccentDim : Theme.TextFaint;
+    public Color Icon => Selected ? Theme.OnAccent : Theme.Accent;
+    /// <summary>A meaningful colour (green, amber, red), which only works on the dark panel.</summary>
+    public Color Status(Color c) => Selected ? Theme.OnAccent : c;
+}
+
+/// <summary>Drawing helpers: text with ellipsis and wrapping, panels, list rows, buttons, button glyphs and small pictures.</summary>
 internal static class Draw
 {
     private static readonly Dictionary<(uint, int, string), float> WidthCache = new();
+
+    // ── Text ──
 
     public static float Width(UiFont f, string s)
     {
@@ -35,12 +49,23 @@ internal static class Draw
         return Width(f, fitted);
     }
 
-    public static void TextRight(UiFont f, string s, float right, float y, Color c) => Text(f, s, right - Width(f, s), y, c);
+    /// <summary>One line centred vertically on <paramref name="cy"/>, cut to fit. Returns the drawn width.</summary>
+    public static float TextMid(UiFont f, string s, float x, float cy, Color c, float maxWidth = float.MaxValue) =>
+        TextFit(f, s, x, cy - f.Size / 2f, maxWidth, c);
+
+    /// <summary>The same with the right edge at <paramref name="right"/>. Returns the drawn width.</summary>
+    public static float TextMidRight(UiFont f, string s, float right, float cy, Color c, float maxWidth = float.MaxValue)
+    {
+        string fitted = Ellipsize(f, s, maxWidth);
+        float w = Width(f, fitted);
+        Text(f, fitted, right - w, cy - f.Size / 2f, c);
+        return w;
+    }
 
     public static void TextCentered(UiFont f, string s, Rectangle r, Color c)
     {
         string fitted = Ellipsize(f, s, r.Width);
-        Text(f, fitted, r.X + (r.Width - Width(f, fitted)) / 2, r.Y + (r.Height - f.Size) / 2 - 1, c);
+        Text(f, fitted, r.X + (r.Width - Width(f, fitted)) / 2, r.Y + (r.Height - f.Size) / 2, c);
     }
 
     public static string Ellipsize(UiFont f, string s, float maxWidth)
@@ -87,6 +112,8 @@ internal static class Draw
         return lines.Count * lineHeight - lineGap;
     }
 
+    // ── Panels ──
+
     public static void Panel(Rectangle r, float radius, Color c)
     {
         float roundness = MathF.Min(1f, radius * 2 / MathF.Max(1, MathF.Min(r.Width, r.Height)));
@@ -99,146 +126,140 @@ internal static class Draw
         Raylib.DrawRectangleRoundedLinesEx(r, roundness, 8, thick, c);
     }
 
+    /// <summary>A dark panel sunk into the console's body: shadow along the top edge, light along the bottom one.</summary>
+    public static void InsetPanel(Rectangle r, float radius)
+    {
+        Panel(new Rectangle(r.X - 2, r.Y - 4, r.Width + 4, r.Height + 6), radius + 2, Theme.Palette.BodyShadow);
+        Panel(new Rectangle(r.X - 2, r.Y + 2, r.Width + 4, r.Height + 2), radius + 2, Theme.Palette.BodyHighlight);
+        Panel(r, radius, Theme.Ink);
+    }
+
+    /// <summary>The panel of a dialog, over the dimmed screen.</summary>
+    public static void DialogPanel(Rectangle r)
+    {
+        Panel(new Rectangle(r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6), 19, Theme.Accent);
+        Panel(r, 16, Theme.Ink);
+    }
+
+    /// <summary>
+    /// Background of row <paramref name="i"/>: an accent fill when selected, otherwise a line between it and the next
+    /// one. Returns the colours to draw the row with.
+    /// </summary>
+    public static RowInk Row(ListView list, int i)
+    {
+        Rectangle r = list.RowRect(i);
+        if (i == list.Selected) Panel(r, 10, Theme.Accent);
+        else if (i + 1 < list.Count && i + 1 != list.Selected)
+            Raylib.DrawRectangle((int)r.X, (int)(r.Y + r.Height) - 1, (int)r.Width, 1, Theme.Separator);
+        return new RowInk(i == list.Selected);
+    }
+
+    public static void Button(Rectangle r, string label, bool selected, bool danger = false)
+    {
+        Color fill = !selected ? Theme.Raised : danger ? Theme.DangerFill : Theme.Accent;
+        Color text = !selected ? (danger ? Theme.Danger : Theme.Text) : danger ? Theme.OnDanger : Theme.OnAccent;
+        Panel(r, 10, fill);
+        TextCentered(Fonts.SmallBold, label, r, text);
+    }
+
     // ── Button glyphs (PlayStation style) ──
 
-    /// <summary>Draws a controller button glyph centred at (cx, cy) and returns its width.</summary>
-    public static float ButtonGlyph(Glyph g, float cx, float cy, float r = 11)
+    private const float GlyphRadius = 13;
+
+    /// <summary>
+    /// Draws a controller button starting at <paramref name="x"/>, centred vertically on <paramref name="cy"/>.
+    /// Returns its width, <see cref="GlyphWidth"/>.
+    /// </summary>
+    public static float ButtonGlyph(Glyph g, float x, float cy)
     {
+        const float r = GlyphRadius;
+        float w = GlyphWidth(g);
+        float cx = x + w / 2;
+        if (IsPill(g))
+        {
+            var rect = new Rectangle(x, cy - r, w, r * 2);
+            Panel(rect, r, Theme.Raised);
+            TextCentered(Fonts.Pill, GlyphLabel(g), rect, Theme.Text);
+            return w;
+        }
+        Raylib.DrawCircleSector(new(cx, cy), r, 0, 360, 32, Theme.Raised);
         switch (g)
         {
-            case Glyph.Cross:
-            case Glyph.Circle:
-            case Glyph.Triangle:
-            case Glyph.Square:
-                Raylib.DrawCircleV(new Vector2(cx, cy), r, Theme.PsButtonFill);
-                float s = r * 0.48f;
-                switch (g)
-                {
-                    case Glyph.Cross:
-                        Raylib.DrawLineEx(new(cx - s, cy - s), new(cx + s, cy + s), 2.4f, Theme.PsCross);
-                        Raylib.DrawLineEx(new(cx - s, cy + s), new(cx + s, cy - s), 2.4f, Theme.PsCross);
-                        break;
-                    case Glyph.Circle:
-                        Raylib.DrawRing(new(cx, cy), s - 1.2f, s + 1.2f, 0, 360, 24, Theme.PsCircle);
-                        break;
-                    case Glyph.Triangle:
-                        Vector2 a = new(cx, cy - s * 1.05f), b = new(cx - s * 1.05f, cy + s * 0.75f), c = new(cx + s * 1.05f, cy + s * 0.75f);
-                        Raylib.DrawLineEx(a, b, 2.2f, Theme.PsTriangle);
-                        Raylib.DrawLineEx(b, c, 2.2f, Theme.PsTriangle);
-                        Raylib.DrawLineEx(c, a, 2.2f, Theme.PsTriangle);
-                        break;
-                    case Glyph.Square:
-                        Raylib.DrawRectangleLinesEx(new Rectangle(cx - s * 0.85f, cy - s * 0.85f, s * 1.7f, s * 1.7f), 2.2f, Theme.PsSquare);
-                        break;
-                }
-                return r * 2;
+            case Glyph.Cross: Icons.Draw(Icon.PsCross, cx, cy, Theme.PsCross); break;
+            case Glyph.Circle: Icons.Draw(Icon.PsCircle, cx, cy, Theme.PsCircle); break;
+            case Glyph.Triangle: Icons.Draw(Icon.PsTriangle, cx, cy, Theme.PsTriangle); break;
+            case Glyph.Square: Icons.Draw(Icon.PsSquare, cx, cy, Theme.PsSquare); break;
             case Glyph.DPad:
-            {
-                float a2 = r * 0.36f;
-                Color col = Theme.TextDim;
-                Raylib.DrawRectangleRec(new Rectangle(cx - a2, cy - r, a2 * 2, r * 2), col);
-                Raylib.DrawRectangleRec(new Rectangle(cx - r, cy - a2, r * 2, a2 * 2), col);
-                return r * 2;
-            }
-            default:
-            {
-                string label = GlyphLabel(g);
-                UiFont f = Fonts.Small;
-                float tw = Width(f, label) * 0.8f;
-                float w = MathF.Max(tw + 14, r * 2);
-                var rect = new Rectangle(cx - r, cy - r * 0.85f, w, r * 1.7f);
-                Panel(rect, r * 0.85f, Theme.PsButtonFill);
-                // Scaled-down label: drawn with the small font at 80 %.
-                Raylib.DrawTextEx(f.Font, label, new Vector2(MathF.Round(rect.X + (w - tw) / 2), MathF.Round(cy - f.Size * 0.8f / 2)), f.Size * 0.8f, 0, Theme.Text);
-                return w;
-            }
+                const float arm = 2.8f, len = 8.5f;
+                Raylib.DrawRectangleRec(new Rectangle(cx - arm, cy - len, arm * 2, len * 2), Theme.Text);
+                Raylib.DrawRectangleRec(new Rectangle(cx - len, cy - arm, len * 2, arm * 2), Theme.Text);
+                break;
         }
+        return w;
     }
 
     /// <summary>Text of the pill-shaped glyphs (Start, Select, shoulders, stick presses).</summary>
-    public static string GlyphLabel(Glyph g) => g switch
+    private static string GlyphLabel(Glyph g) => g switch
     {
         Glyph.Start => "START", Glyph.Select => "SELECT", Glyph.L1 => "L1", Glyph.R1 => "R1",
         Glyph.L2 => "L2", Glyph.R2 => "R2", Glyph.L3 => "L3", _ => "R3",
     };
 
-    /// <summary>Pill glyphs are drawn from their left edge plus the radius, round ones from the centre.</summary>
-    public static bool IsPill(Glyph g) => g is not (Glyph.Cross or Glyph.Circle or Glyph.Triangle or Glyph.Square or Glyph.DPad);
+    private static bool IsPill(Glyph g) => g is not (Glyph.Cross or Glyph.Circle or Glyph.Triangle or Glyph.Square or Glyph.DPad);
 
-    /// <summary>Width <see cref="ButtonGlyph"/> takes for a glyph of radius 11.</summary>
-    public static float GlyphWidth(Glyph g) => IsPill(g) ? MathF.Max(Width(Fonts.Small, GlyphLabel(g)) * 0.8f + 14, 22) : 22;
+    public static float GlyphWidth(Glyph g) => IsPill(g) ? MathF.Round(Width(Fonts.Pill, GlyphLabel(g))) + 20 : GlyphRadius * 2;
 
-    // ── Icons ──
+    // ── Small pictures ──
 
-    /// <summary>Wi-Fi fan: <paramref name="bars"/> of 3 lit; -1 draws a crossed-out icon.</summary>
-    public static void WifiIcon(float x, float bottomY, float size, int bars, Color on, Color off)
+    /// <summary>24 px Wi-Fi fan: <paramref name="bars"/> of 3 lit; -1 draws it crossed out.</summary>
+    public static void WifiIcon(float cx, float cy, int bars, Color c)
     {
-        Vector2 c = new(x + size / 2, bottomY);
-        Raylib.DrawCircleSector(c, size * 0.16f, 225, 315, 8, bars >= 0 ? on : off);
-        for (int i = 1; i <= 3; i++)
-        {
-            float r = size * (0.16f + i * 0.2f);
-            Raylib.DrawRing(c, r - size * 0.09f, r, 225, 315, 16, bars >= i ? on : off);
-        }
-        if (bars < 0)
-            Raylib.DrawLineEx(new(x + size * 0.1f, bottomY - size * 0.85f), new(x + size * 0.9f, bottomY - size * 0.05f), 2.5f, Theme.Danger);
+        Color off = Raylib.Fade(c, 0.28f);
+        Icons.Draw(Icon.WifiDot, cx, cy, bars >= 0 ? c : off);
+        for (int i = 1; i <= 3; i++) Icons.Draw(Icon.WifiDot + i, cx, cy, bars >= i ? c : off);
+        if (bars < 0) Icons.Draw(Icon.WifiOff, cx, cy, c);
     }
 
     public static int SignalBars(int? signal) => signal switch { null => 0, >= 70 => 3, >= 45 => 2, >= 20 => 1, _ => 0 };
 
-    public static void BatteryIcon(float x, float y, float w, float h, int percent, bool charging)
+    /// <summary>Battery 30×16 in one colour, its left edge at <paramref name="x"/>. A bolt while charging.</summary>
+    public static void BatteryIcon(float x, float cy, int percent, bool charging, Color c)
     {
-        Color frame = Theme.Text;
-        Raylib.DrawRectangleLinesEx(new Rectangle(x, y, w, h), 2, frame);
-        Raylib.DrawRectangleRec(new Rectangle(x + w, y + h * 0.3f, 3, h * 0.4f), frame);
-        float fill = (w - 6) * Math.Clamp(percent, 0, 100) / 100f;
-        Color c = percent <= 15 ? Theme.Danger : percent <= 30 ? Theme.Warning : Theme.Success;
-        Raylib.DrawRectangleRec(new Rectangle(x + 3, y + 3, fill, h - 6), c);
+        const float w = 27, h = 16;
+        float y = cy - h / 2;
+        Raylib.DrawRectangleLinesEx(new Rectangle(x, y, w, h), 2, c);
+        Raylib.DrawRectangleRec(new Rectangle(x + w, y + 5, 3, 6), c);
         if (charging)
         {
-            float cx = x + w / 2, cy = y + h / 2;
-            Raylib.DrawTriangle(new(cx + 1, cy - h * 0.45f), new(cx - 4, cy + 1), new(cx + 1, cy + 1), Theme.Text);
-            Raylib.DrawTriangle(new(cx - 1, cy - 1), new(cx + 4, cy - 1), new(cx - 1, cy + h * 0.45f), Theme.Text);
+            float cx = x + w / 2;
+            Raylib.DrawTriangle(new(cx + 2, cy - 6), new(cx - 5, cy + 1), new(cx + 1, cy + 1), c);
+            Raylib.DrawTriangle(new(cx - 1, cy - 1), new(cx - 2, cy + 6), new(cx + 5, cy - 1), c);
         }
-    }
-
-    public static void CheckMark(float cx, float cy, float s, Color c)
-    {
-        Raylib.DrawLineEx(new(cx - s * 0.5f, cy), new(cx - s * 0.12f, cy + s * 0.38f), 3, c);
-        Raylib.DrawLineEx(new(cx - s * 0.12f, cy + s * 0.38f), new(cx + s * 0.55f, cy - s * 0.4f), 3, c);
-    }
-
-    public static void Lock(float x, float y, float s, Color c)
-    {
-        Raylib.DrawRing(new(x + s / 2, y + s * 0.42f), s * 0.2f, s * 0.31f, 180, 360, 12, c);
-        Raylib.DrawRectangleRec(new Rectangle(x + s * 0.12f, y + s * 0.42f, s * 0.76f, s * 0.52f), c);
-    }
-
-    public static void Chevron(float cx, float cy, float s, Color c)
-    {
-        Raylib.DrawLineEx(new(cx - s * 0.25f, cy - s * 0.5f), new(cx + s * 0.25f, cy), 2.5f, c);
-        Raylib.DrawLineEx(new(cx + s * 0.25f, cy), new(cx - s * 0.25f, cy + s * 0.5f), 2.5f, c);
+        else
+        {
+            Raylib.DrawRectangleRec(new Rectangle(x + 4, y + 4, (w - 8) * Math.Clamp(percent, 0, 100) / 100f, h - 8), c);
+        }
     }
 
     public static void Spinner(float cx, float cy, float r, double time, Color c)
     {
         float start = (float)(time * 360 % 360);
-        Raylib.DrawRing(new(cx, cy), r - 4, r, start, start + 270, 24, c);
+        Raylib.DrawRing(new(cx, cy), r - 4, r, start, start + 270, 32, c);
     }
 
-    public static void ProgressBar(Rectangle r, float fraction, Color fill)
+    public static void ProgressBar(Rectangle r, float fraction, Color fill, Color track)
     {
-        Panel(r, r.Height / 2, Theme.Separator);
+        Panel(r, r.Height / 2, track);
         float w = r.Width * Math.Clamp(fraction, 0, 1);
-        if (w >= r.Height) Panel(new Rectangle(r.X, r.Y, w, r.Height), r.Height / 2, fill);
-        else if (w > 0) Raylib.DrawCircleV(new(r.X + r.Height / 2, r.Y + r.Height / 2), r.Height / 2 * w / r.Height + 1, fill);
+        if (w > 0) Panel(new Rectangle(r.X, r.Y, MathF.Max(w, r.Height), r.Height), r.Height / 2, fill);
     }
 
-    public static void ScrollBar(Rectangle track, float contentHeight, float scroll)
+    public static void ScrollBar(Rectangle track, float contentHeight, float viewHeight, float scroll)
     {
-        if (contentHeight <= track.Height) return;
-        float h = MathF.Max(24, track.Height * track.Height / contentHeight);
-        float y = track.Y + (track.Height - h) * (scroll / (contentHeight - track.Height));
-        Panel(new Rectangle(track.X, y, track.Width, h), track.Width / 2, Theme.Separator);
+        if (contentHeight <= viewHeight) return;
+        float h = MathF.Max(24, track.Height * viewHeight / contentHeight);
+        float y = track.Y + (track.Height - h) * (scroll / (contentHeight - viewHeight));
+        Panel(track, track.Width / 2, Theme.Separator);
+        Panel(new Rectangle(track.X, y, track.Width, h), track.Width / 2, Theme.Palette.ScrollThumb);
     }
 }

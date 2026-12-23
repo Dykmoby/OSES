@@ -6,24 +6,30 @@ using Raylib_cs;
 
 namespace Oses.Shell.Screens;
 
-/// <summary>Game grid. ✕/tap launches: writes <c>launch</c> and exits with 0, the supervisor starts the game.</summary>
+/// <summary>
+/// The console's body with a slot and a cartridge per game, ←→ moves between them. ✕ or a tap on the middle one
+/// launches: writes <c>launch</c> and exits with 0, the supervisor starts the game.
+/// </summary>
 internal sealed class MainScreen : Screen
 {
-    private const int Columns = 3;
-    private const float TileW = 236, TileH = 172, Gap = 18;
-    private const float IconSize = 96;
+    /// <summary>Upper edge of the body's front, which hides the lower part of the cartridges.</summary>
+    private const int FrontY = 326;
+    private const float SelectedY = 54, NeighbourY = 150, Spacing = 252;
+    /// <summary>How far the cartridge goes down when its game starts.</summary>
+    private const float InsertDepth = 74;
+    private const double SlideTime = 0.18;
 
     private IReadOnlyList<InstalledPackage> _games = [];
-    private readonly Dictionary<string, Texture2D?> _icons = new();
+    private readonly Dictionary<string, CartridgeIcon?> _icons = new();
     private int _selected;
-    private float _scroll;
+    private float _slideFrom;
+    private double _slideStart = double.NegativeInfinity;
     private bool _launching;
     private int _updatesRevision = -1;
-    private readonly Rectangle _area = new(0, Theme.ContentTop + 6, Theme.Width, Theme.ContentBottom - Theme.ContentTop - 6);
     private Task? _autoCheck;
     private double _autoCheckAt = -1;
 
-    public override string Title => S.GamesTitle;
+    public override bool HasPanel => false;
 
     public override IReadOnlyList<Hint> Hints =>
         _games.Count > 0
@@ -55,9 +61,7 @@ internal sealed class MainScreen : Screen
     public void Reload()
     {
         _games = PackageCatalog.LoadGames(null, Log.Info);
-        foreach (Texture2D? t in _icons.Values)
-            if (t is { } tex) Raylib.UnloadTexture(tex);
-        _icons.Clear();
+        UnloadIcons();
         _selected = Math.Clamp(_selected, 0, Math.Max(0, _games.Count - 1));
         App.Invalidate();
     }
@@ -76,61 +80,61 @@ internal sealed class MainScreen : Screen
             _autoCheck = AutoCheckAsync();
         }
 
-        int before = _selected;
+        if (Sliding) App.Invalidate();
         foreach (Act a in input.Actions)
         {
             switch (a)
             {
-                case Act.Left: if (_selected % Columns > 0) _selected--; break;
-                case Act.Right: if (_selected % Columns < Columns - 1 && _selected + 1 < _games.Count) _selected++; break;
-                case Act.Up or Act.Down when _games.Count > 0:
-                    int rows = (_games.Count + Columns - 1) / Columns;
-                    int row = ListView.Step(_selected / Columns, a == Act.Up ? -1 : +1, rows, input.IsRepeat(a));
-                    // The last row may be shorter: take its last tile then.
-                    if (row != _selected / Columns) _selected = Math.Min(row * Columns + _selected % Columns, _games.Count - 1);
+                case Act.Left or Act.Right when _games.Count > 0:
+                    Select(ListView.Step(_selected, a == Act.Left ? -1 : +1, _games.Count, input.IsRepeat(a)));
                     break;
+                case Act.L1: Select(0); break;
+                case Act.R1: Select(_games.Count - 1); break;
                 case Act.Confirm: if (_games.Count > 0) Launch(_games[_selected]); return;
                 case Act.Triangle: App.Push(new UpdatesScreen(this)); return;
                 case Act.Menu: App.Push(new SettingsScreen(this)); return;
             }
         }
-        if (_selected != before) EnsureVisible();
 
-        if (input.DragY != 0)
+        // One step per swipe, however long it is.
+        if (!input.PointerDown) _swiped = false;
+        else if (!_swiped && MathF.Abs(input.Swipe.X) > 60 && MathF.Abs(input.Swipe.X) > MathF.Abs(input.Swipe.Y))
         {
-            _scroll = Math.Clamp(_scroll - input.DragY, 0, MaxScroll);
-            App.Invalidate();
+            _swiped = true;
+            Select(_selected + (input.Swipe.X < 0 ? 1 : -1));
         }
-        if (input.Tap is { } tap && Raylib.CheckCollisionPointRec(tap, _area))
+        if (input.Tap is { Y: > 40 and < Theme.BodyHeight } tap && _games.Count > 0)
         {
-            for (int i = 0; i < _games.Count; i++)
-            {
-                if (Raylib.CheckCollisionPointRec(tap, TileRect(i)))
-                {
-                    _selected = i;
-                    Launch(_games[i]);
-                    return;
-                }
-            }
+            float dx = tap.X - Theme.Width / 2f;
+            if (MathF.Abs(dx) <= Cartridge.SelectedWidth / 2) Launch(_games[_selected]);
+            else if (tap.Y is > NeighbourY and < FrontY) Select(_selected + MathF.Sign(dx));
         }
     }
 
-    private float RowStride => TileH + Gap;
-    private float MaxScroll => MathF.Max(0, ((_games.Count + Columns - 1) / Columns) * RowStride - Gap - _area.Height + 12);
+    private bool _swiped;
 
-    private Rectangle TileRect(int i)
+    private void Select(int i)
     {
-        float gridW = Columns * TileW + (Columns - 1) * Gap;
-        float x0 = (Theme.Width - gridW) / 2;
-        return new Rectangle(x0 + i % Columns * (TileW + Gap), _area.Y + 6 + i / Columns * RowStride - _scroll, TileW, TileH);
+        i = Math.Clamp(i, 0, Math.Max(0, _games.Count - 1));
+        if (i == _selected) return;
+        _slideFrom = Position;
+        _slideStart = App.Now;
+        _selected = i;
+        App.Invalidate();
     }
 
-    private void EnsureVisible()
+    private bool Sliding => App.Now - _slideStart < SlideTime + 0.05; // one frame more: the resting picture
+
+    /// <summary>Which game is in the middle: whole at rest, between two while the row slides.</summary>
+    private float Position
     {
-        float top = _selected / Columns * RowStride;
-        if (top < _scroll) _scroll = top;
-        else if (top + TileH + 12 > _scroll + _area.Height) _scroll = top + TileH + 12 - _area.Height;
-        _scroll = Math.Clamp(_scroll, 0, MaxScroll);
+        get
+        {
+            double t = (App.Now - _slideStart) / SlideTime;
+            if (t >= 1) return _selected;
+            float rest = 1 - (float)t;
+            return _selected + (_slideFrom - _selected) * rest * rest * rest;
+        }
     }
 
     private void Launch(InstalledPackage game)
@@ -167,84 +171,45 @@ internal sealed class MainScreen : Screen
         App.Updates.SaveCache();
     }
 
-    private Texture2D? Icon(InstalledPackage g)
+    private CartridgeIcon? IconOf(InstalledPackage g)
     {
-        if (_icons.TryGetValue(g.Id, out Texture2D? t)) return t;
-        Texture2D? tex = null;
-        if (g.IconPath != null && File.Exists(g.IconPath))
-        {
-            Texture2D loaded = Raylib.LoadTexture(g.IconPath);
-            if (loaded.Id != 0)
-            {
-                Raylib.SetTextureFilter(loaded, TextureFilter.Bilinear);
-                tex = loaded;
-            }
-        }
-        _icons[g.Id] = tex;
-        return tex;
+        if (_icons.TryGetValue(g.Id, out CartridgeIcon? icon)) return icon;
+        icon = g.IconPath != null && File.Exists(g.IconPath) ? CartridgeIcon.Load(g.IconPath) : null;
+        _icons[g.Id] = icon;
+        return icon;
     }
 
     public override void Draw()
     {
+        Palette p = Theme.Palette;
+        // The slot.
+        Ui.Draw.Panel(new Rectangle(38, 292, 724, 60), 14, p.BodyShadow);
+        Ui.Draw.Panel(new Rectangle(40, 296, 720, 60), 12, p.Ink);
+
+        float position = Position;
+        // The far ones first: the middle cartridge covers its neighbours while they move.
+        foreach (int i in Enumerable.Range(0, _games.Count).Where(i => MathF.Abs(i - position) < 2).OrderByDescending(i => MathF.Abs(i - position)))
+        {
+            InstalledPackage g = _games[i];
+            float d = i - position;
+            float focus = MathF.Max(0, 1 - MathF.Abs(d));
+            float y = NeighbourY + (SelectedY - NeighbourY) * focus + (_launching && i == _selected ? InsertDepth : 0);
+            string? available = App.Updates.AvailableVersion(g);
+            Cartridge.Draw(Theme.Width / 2f + d * Spacing, y, FrontY, focus, g.Id, g.Name, IconOf(g), available ?? g.CurrentVersion ?? "", available != null);
+        }
+
+        // The front of the body.
+        Raylib.DrawRectangle(40, FrontY - 4, 720, 4, Raylib.Fade(Color.Black, 0.35f));
+        Raylib.DrawRectangle(0, FrontY, Theme.Width, Theme.BodyHeight - FrontY, p.BodyBottom);
+        Raylib.DrawRectangle(0, FrontY, Theme.Width, 3, p.BodyHighlight);
+        Icons.Speaker(66, 384, p.SpeakerSlot);
+        Icons.Speaker(Theme.Width - 66, 384, p.SpeakerSlot);
+
+        string title = _launching ? S.Launching : _games.Count == 0 ? S.NoGamesTitle : _games[_selected].Name;
+        var titleRect = new Rectangle(112, 352, Theme.Width - 224, 60);
+        Ui.Draw.TextCentered(Ui.Draw.Width(Fonts.Name, title) <= titleRect.Width ? Fonts.Name : Fonts.Title, title, titleRect, p.OnBody);
         if (_games.Count == 0)
-        {
-            var box = new Rectangle(120, 150, Theme.Width - 240, 160);
-            Ui.Draw.TextCentered(Fonts.Title, S.NoGamesTitle, new Rectangle(box.X, box.Y, box.Width, 40), Theme.Text);
-            Ui.Draw.Paragraph(Fonts.Body, S.NoGamesText, box.X, box.Y + 56, box.Width, Theme.TextDim, center: true);
-            return;
-        }
-
-        Raylib.BeginScissorMode((int)_area.X, (int)_area.Y, (int)_area.Width, (int)_area.Height);
-        for (int i = 0; i < _games.Count; i++)
-        {
-            Rectangle r = TileRect(i);
-            if (r.Y + r.Height < _area.Y || r.Y > _area.Y + _area.Height) continue;
-            DrawTile(_games[i], r, i == _selected);
-        }
-        Raylib.EndScissorMode();
-        Ui.Draw.ScrollBar(new Rectangle(Theme.Width - 10, _area.Y, 4, _area.Height),
-            ((_games.Count + Columns - 1) / Columns) * RowStride + 12, _scroll);
-
-        if (_launching)
-        {
-            Raylib.DrawRectangle(0, 0, Theme.Width, Theme.Height, Theme.Dim);
-            string name = _games[_selected].Name;
-            var r = new Rectangle(200, 190, 400, 90);
-            Ui.Draw.Panel(r, 16, Theme.Panel);
-            Ui.Draw.TextCentered(Fonts.Title, S.Launching, new Rectangle(r.X, r.Y + 10, r.Width, 40), Theme.Text);
-            Ui.Draw.TextCentered(Fonts.Body, name, new Rectangle(r.X + 20, r.Y + 48, r.Width - 40, 30), Theme.TextDim);
-        }
-    }
-
-    private void DrawTile(InstalledPackage g, Rectangle r, bool selected)
-    {
-        Ui.Draw.Panel(r, 14, selected ? Theme.PanelHover : Theme.Panel);
-        if (selected) Ui.Draw.PanelOutline(r, 14, 3, Theme.Accent);
-
-        var iconRect = new Rectangle(r.X + (r.Width - IconSize) / 2, r.Y + 14, IconSize, IconSize);
-        if (Icon(g) is { } tex)
-        {
-            Raylib.DrawTexturePro(tex, new Rectangle(0, 0, tex.Width, tex.Height), iconRect, default, 0, Color.White);
-        }
-        else
-        {
-            Ui.Draw.Panel(iconRect, 18, Theme.TileColor(g.Id));
-            string letter = g.Name.Length > 0 ? char.ToUpperInvariant(g.Name[0]).ToString() : "?";
-            Ui.Draw.TextCentered(Fonts.Big, letter, iconRect, Theme.Text);
-        }
-
-        Ui.Draw.TextCentered(Fonts.BodyBold, g.Name, new Rectangle(r.X + 12, r.Y + 118, r.Width - 24, 26), Theme.Text);
-        string? available = App.Updates.AvailableVersion(g);
-        Ui.Draw.TextCentered(Fonts.Small, available != null ? $"{g.CurrentVersion} → {available}" : g.CurrentVersion ?? "",
-            new Rectangle(r.X + 12, r.Y + 143, r.Width - 24, 22), available != null ? Theme.Warning : Theme.TextDim);
-
-        if (available != null)
-        {
-            // Badge: amber dot with an up arrow in the top-right corner of the tile.
-            float cx = r.X + r.Width - 16, cy = r.Y + 16;
-            Raylib.DrawCircleV(new(cx, cy), 13, Theme.Warning);
-            Ui.Draw.TextCentered(Fonts.BodyBold, "↑", new Rectangle(cx - 13, cy - 13, 26, 26), Theme.Background);
-        }
+            Ui.Draw.Paragraph(Fonts.Body, S.NoGamesText, 120, 150, Theme.Width - 240, p.OnBody, center: true);
     }
 
     private static string? SignalName(int sig) => sig switch
@@ -255,8 +220,12 @@ internal sealed class MainScreen : Screen
 
     public override void OnClose()
     {
-        foreach (Texture2D? t in _icons.Values)
-            if (t is { } tex) Raylib.UnloadTexture(tex);
+        UnloadIcons();
+    }
+
+    private void UnloadIcons()
+    {
+        foreach (CartridgeIcon? icon in _icons.Values) icon?.Unload();
         _icons.Clear();
     }
 }

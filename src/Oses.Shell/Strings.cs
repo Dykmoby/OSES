@@ -25,7 +25,6 @@ internal static class S
     public const string CmdNoPermission = "нет прав (sudo не разрешает эту команду)";
 
     // ── Главный экран ──
-    public const string GamesTitle = "Игры";
     public const string Play = "Играть";
     public const string Updates = "Обновления";
     public const string Settings = "Настройки";
@@ -50,8 +49,6 @@ internal static class S
     public const string WifiOff = "нет сети";
     public const string WifiUnavailable = "Wi-Fi недоступен";
     public static readonly string[] WeekdaysShort = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
-    public static readonly string[] MonthsGenitive =
-        ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
     public static readonly string[] MonthsShort =
         ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
 
@@ -64,6 +61,22 @@ internal static class S
     public const string PowerOff = "Выключить";
     public const string Gamepad = "Кнопки геймпада";
     public const string Screensaver = "Заставка";
+    public const string Palette = "Цвет меню";
+
+    // ── Цвет меню ──
+    public static string PaletteName(string id) => id switch
+    {
+        "lemon" => "Лимон",
+        "mandarin" => "Мандарин",
+        "watermelon" => "Арбуз",
+        "sakura" => "Сакура",
+        "grape" => "Виноград",
+        "ocean" => "Океан",
+        "mint" => "Мята",
+        "retro" => "Ретро",
+        "night" => "Ночь",
+        _ => id,
+    };
 
     // ── Заставка ──
     public const string SaverIntro = "Включается через минуту без нажатий, через 10 минут консоль засыпает.";
@@ -105,7 +118,6 @@ internal static class S
         Oses.Sdk.PadButton.L2 or Oses.Sdk.PadButton.R2 => "курок",
         _ => "нажатие стика",
     };
-    public const string DateTimeSynced = "по сети";
     public const string VolumeHardware = "ручка на корпусе";
     public const string VolumeHardwareTitle = "Громкость";
     public const string VolumeHardwareText =
@@ -154,7 +166,6 @@ internal static class S
     public const string KeySymbols = "!#1";
     public const string KeyLetters = "АБВ";
     public const string KeyLettersEn = "ABC";
-    public const string HintType = "Ввод";
     public const string HintErase = "Стереть";
     public const string HintSpace = "Пробел";
     public const string HintLang = "Язык";
@@ -204,6 +215,15 @@ internal static class S
         ("Asia/Magadan", "Магадан"),
         ("Asia/Kamchatka", "Камчатка"),
     ];
+
+    /// <summary>"Europe/Moscow" → "Москва", "America/New_York" → "New York". Null stays null.</summary>
+    public static string? TzShortName(string? id)
+    {
+        if (id == null) return null;
+        foreach ((string zone, string name) in TzRussiaZones)
+            if (zone == id) return name;
+        return id[(id.LastIndexOf('/') + 1)..].Replace('_', ' ');
+    }
 
     // ── Дата и время ──
     public const string DtTitle = "Дата и время";

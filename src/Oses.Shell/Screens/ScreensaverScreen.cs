@@ -8,9 +8,8 @@ namespace Oses.Shell.Screens;
 /// <summary>Settings → Заставка: ✕ chooses a screensaver (or a random one each time), △ shows it at once.</summary>
 internal sealed class ScreensaverScreen : Screen
 {
-    private readonly ListView _list = new(
-        new Rectangle(Theme.Margin, Theme.ContentTop + 44, Theme.Width - 2 * Theme.Margin, Theme.ContentBottom - Theme.ContentTop - 44),
-        50) { Count = ScreensaverConfig.Ids.Length };
+    private const float HeaderH = 34;
+    private readonly ListView _list = new(Theme.ListArea(HeaderH), Theme.RowHeight) { Count = ScreensaverConfig.Ids.Length };
     private string _current = ScreensaverConfig.Load();
 
     public ScreensaverScreen() => _list.Selected = Array.IndexOf(ScreensaverConfig.Ids, _current);
@@ -39,19 +38,17 @@ internal sealed class ScreensaverScreen : Screen
 
     public override void Draw()
     {
-        Ui.Draw.Text(Fonts.Small, S.SaverIntro, Theme.Margin + 4, Theme.ContentTop + 12, Theme.TextDim);
+        Ui.Draw.TextMid(Fonts.Small, S.SaverIntro, Theme.Content.X + 16, Theme.Content.Y + 13, Theme.TextDim, Theme.Content.Width - 32);
         _list.BeginClip();
-        for (int i = 0; i < ScreensaverConfig.Ids.Length; i++)
+        (int first, int last) = _list.VisibleRange();
+        for (int i = first; i <= last; i++)
         {
             string id = ScreensaverConfig.Ids[i];
             Rectangle r = _list.RowRect(i);
-            var row = new Rectangle(r.X, r.Y + 3, r.Width, r.Height - 6);
-            bool sel = i == _list.Selected;
-            Ui.Draw.Panel(row, 10, sel ? Theme.AccentDim : Theme.Panel);
-            if (sel) Ui.Draw.PanelOutline(row, 10, 2, Theme.Accent);
-            float cy = row.Y + row.Height / 2;
-            Ui.Draw.Text(Fonts.Body, S.SaverName(id), row.X + 18, cy - Fonts.Body.Size / 2f - 1, Theme.Text);
-            if (id == _current) Ui.Draw.CheckMark(row.X + row.Width - 28, cy, 18, Theme.Success);
+            RowInk ink = Ui.Draw.Row(_list, i);
+            float cy = r.Y + r.Height / 2;
+            Ui.Draw.TextMid(Fonts.BodyBold, S.SaverName(id), r.X + 16, cy, ink.Text);
+            if (id == _current) Icons.Draw(Icon.Check, r.X + r.Width - 28, cy, ink.Icon);
         }
         _list.EndClip();
     }

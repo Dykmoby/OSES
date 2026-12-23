@@ -4,14 +4,14 @@
     python native/idle/gen-glyphs.py <logo.png>
 
 <logo.png>: the OSES lettering, light on dark (the boot logo: /lib/firmware/logo.tga on the console, cropped).
-Digits and characters come from the shell's Fira Sans (OFL). glyphs.h is committed, so builds do not need this.
+Digits and characters come from FiraSans-SemiBold.ttf next to this script (OFL). glyphs.h is committed, so builds do not need this.
 Each pixel is one character 'A'..'P' (value 0..15), rows one after another.
 """
 import os, sys
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FONTS = os.path.join(HERE, "../../src/Oses.Shell/assets/fonts")
+FONTS = HERE
 RAIN = "0123456789БГДЖЗИЛФЦЧШЭЮЯ+=*<>#"
 
 def pack(im):

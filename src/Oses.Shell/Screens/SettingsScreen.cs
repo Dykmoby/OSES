@@ -8,11 +8,11 @@ namespace Oses.Shell.Screens;
 
 internal sealed class SettingsScreen : Screen
 {
-    private enum Item { Wifi, TimeZone, DateTime, Volume, Screensaver, Gamepad, Updates, About, PowerOff }
+    private enum Item { Wifi, TimeZone, DateTime, Volume, Palette, Screensaver, Gamepad, Updates, About, PowerOff }
     private static readonly Item[] Items = Enum.GetValues<Item>();
 
     private readonly MainScreen _main;
-    private readonly ListView _list = new(new Rectangle(Theme.Margin, Theme.ContentTop + 8, Theme.Width - 2 * Theme.Margin, 8 * 46), 46) { Count = Items.Length };
+    private readonly ListView _list = new(Theme.ListArea(), Theme.RowHeight) { Count = Items.Length };
 
     private string? _zone;
     private bool? _ntpSynced;
@@ -74,6 +74,7 @@ internal sealed class SettingsScreen : Screen
             case Item.Volume:
                 if (_volume == null && _volumeLoaded) App.Push(Dialog.Message(S.VolumeHardwareTitle, S.VolumeHardwareText));
                 break;
+            case Item.Palette: App.Push(new PaletteScreen()); break;
             case Item.Screensaver: App.Push(new ScreensaverScreen()); break;
             case Item.Gamepad: App.Push(new GamepadScreen()); break;
             case Item.Updates: App.Push(new UpdatesScreen(_main)); break;
@@ -133,59 +134,60 @@ internal sealed class SettingsScreen : Screen
 
     public override void Draw()
     {
-        var st = App.Status.Current;
         _list.BeginClip();
-        for (int i = 0; i < Items.Length; i++)
-        {
-            Rectangle r = _list.RowRect(i);
-            bool sel = i == _list.Selected;
-            var row = new Rectangle(r.X, r.Y + 3, r.Width, r.Height - 6);
-            Ui.Draw.Panel(row, 10, sel ? Theme.AccentDim : Theme.Panel);
-            if (sel) Ui.Draw.PanelOutline(row, 10, 2, Theme.Accent);
-
-            Item item = Items[i];
-            string label = item switch
-            {
-                Item.Wifi => S.Wifi, Item.TimeZone => S.TimeZone, Item.DateTime => S.DateTime, Item.Volume => S.Volume,
-                Item.Screensaver => S.Screensaver, Item.Gamepad => S.Gamepad,
-                Item.Updates => S.Updates, Item.About => S.About, _ => S.PowerOff,
-            };
-            Color labelColor = item == Item.PowerOff ? Theme.Danger : Theme.Text;
-            float ty = row.Y + (row.Height - Fonts.Body.Size) / 2 - 1;
-            Ui.Draw.Text(Fonts.Body, label, row.X + 18, ty, labelColor);
-
-            float right = row.X + row.Width - 18;
-            if (item is Item.Wifi or Item.TimeZone or Item.DateTime or Item.Screensaver or Item.Gamepad or Item.Updates or Item.About)
-            {
-                Ui.Draw.Chevron(right - 4, row.Y + row.Height / 2, 14, Theme.TextDim);
-                right -= 24;
-            }
-
-            string? value = item switch
-            {
-                Item.Wifi => st.Wifi.State == "connected" ? st.Wifi.Ssid : st.Wifi.State == "disconnected" ? S.WifiOff : S.WifiUnavailable,
-                Item.TimeZone => _zone ?? st.TimeZone ?? S.Loading,
-                Item.DateTime => FormatDate(st.Time) + (_ntpSynced == true ? $" · {S.DateTimeSynced}" : ""),
-                Item.Volume => !_volumeLoaded ? S.Loading : _volume == null ? S.VolumeHardware : null,
-                Item.Screensaver => S.SaverNameShort(_saver),
-                Item.Gamepad => GamepadLayout.Remap.IsDefault ? S.GamepadAsPrinted : S.GamepadChangedShort,
-                _ => null,
-            };
-            if (value != null)
-                Ui.Draw.TextRight(Fonts.Body, Ui.Draw.Ellipsize(Fonts.Body, value, 380), right, ty, Theme.TextDim);
-
-            if (item == Item.Volume && _volume != null)
-            {
-                int pct = _volumeTarget >= 0 ? _volumeTarget : _volume.Percent;
-                string p = $"{pct}%";
-                Ui.Draw.TextRight(Fonts.Body, p, right, ty, Theme.Text);
-                float barRight = right - Ui.Draw.Width(Fonts.Body, "100%") - 16;
-                Ui.Draw.ProgressBar(new Rectangle(barRight - 260, row.Y + row.Height / 2 - 5, 260, 10), pct / 100f, Theme.Accent);
-            }
-        }
+        (int first, int last) = _list.VisibleRange();
+        for (int i = first; i <= last; i++) DrawRow(i);
         _list.EndClip();
     }
 
-    internal static string FormatDate(DateTimeOffset t) =>
-        $"{t.Day} {S.MonthsGenitive[t.Month - 1]} {t.Year}, {t:HH:mm}";
+    private void DrawRow(int i)
+    {
+        var st = App.Status.Current;
+        Item item = Items[i];
+        (string label, Icon icon) = item switch
+        {
+            Item.Wifi => (S.Wifi, Icon.Wifi), Item.TimeZone => (S.TimeZone, Icon.Zone), Item.DateTime => (S.DateTime, Icon.Clock),
+            Item.Volume => (S.Volume, Icon.Volume), Item.Palette => (S.Palette, Icon.Palette), Item.Screensaver => (S.Screensaver, Icon.Saver),
+            Item.Gamepad => (S.Gamepad, Icon.Pad), Item.Updates => (S.Updates, Icon.Update), Item.About => (S.About, Icon.About),
+            _ => (S.PowerOff, Icon.Power),
+        };
+        Rectangle r = _list.RowRect(i);
+        RowInk ink = Ui.Draw.Row(_list, i);
+        float cy = r.Y + r.Height / 2;
+        bool power = item == Item.PowerOff;
+        Icons.Draw(icon, r.X + 31, cy, power ? ink.Status(Theme.Danger) : ink.Icon);
+        float left = r.X + 64 + Ui.Draw.TextMid(Fonts.BodyBold, label, r.X + 64, cy, power ? ink.Status(Theme.Danger) : ink.Text) + 24;
+
+        float right = r.X + r.Width - 16;
+        if (item is not (Item.Volume or Item.PowerOff))
+        {
+            Icons.Draw(Icon.Chevron, right - 9, cy, ink.Faint);
+            right -= 34;
+        }
+
+        string? value = item switch
+        {
+            Item.Wifi => st.Wifi.State == "connected" ? st.Wifi.Ssid : st.Wifi.State == "disconnected" ? S.WifiOff : S.WifiUnavailable,
+            Item.TimeZone => S.TzShortName(_zone ?? st.TimeZone) ?? S.Loading,
+            Item.DateTime => FormatDateShort(st.Time),
+            Item.Volume => !_volumeLoaded ? S.Loading : _volume == null ? S.VolumeHardware : null,
+            Item.Palette => S.PaletteName(Theme.Palette.Id),
+            Item.Screensaver => S.SaverNameShort(_saver),
+            Item.Gamepad => GamepadLayout.Remap.IsDefault ? S.GamepadAsPrinted : S.GamepadChangedShort,
+            _ => null,
+        };
+        if (value != null)
+            Ui.Draw.TextMidRight(Fonts.Body, value, right, cy, ink.Value, right - left);
+
+        if (item == Item.Volume && _volume != null)
+        {
+            int pct = _volumeTarget >= 0 ? _volumeTarget : _volume.Percent;
+            Ui.Draw.TextMidRight(Fonts.Body, $"{pct}%", right, cy, ink.Value);
+            float barRight = right - Ui.Draw.Width(Fonts.Body, "100%") - 18;
+            Ui.Draw.ProgressBar(new Rectangle(barRight - 260, cy - 6, 260, 12), pct / 100f, ink.Icon,
+                ink.Selected ? Raylib.Fade(Theme.OnAccent, 0.25f) : Theme.Raised);
+        }
+    }
+
+    internal static string FormatDateShort(DateTimeOffset t) => $"{t.Day} {S.MonthsShort[t.Month - 1]}, {t:HH:mm}";
 }

@@ -19,8 +19,7 @@ internal sealed class UpdatesScreen : Screen
     }
 
     private readonly MainScreen _main;
-    private readonly ListView _list = new(new Rectangle(Theme.Margin, Theme.ContentTop + 8, Theme.Width - 2 * Theme.Margin,
-        Theme.ContentBottom - Theme.ContentTop - 8), 72);
+    private readonly ListView _list = new(Theme.ListArea(), 76);
     private readonly List<Row> _rows = [];
     private CancellationTokenSource? _checkCts;
 
@@ -132,25 +131,22 @@ internal sealed class UpdatesScreen : Screen
             Row row = _rows[i];
             InstalledPackage p = row.Package;
             Rectangle r = _list.RowRect(i);
-            var box = new Rectangle(r.X, r.Y + 4, r.Width - 12, r.Height - 8);
-            bool sel = i == _list.Selected;
-            Ui.Draw.Panel(box, 10, sel ? Theme.AccentDim : Theme.Panel);
-            if (sel) Ui.Draw.PanelOutline(box, 10, 2, Theme.Accent);
-
-            string name = p.IsSystem ? S.UpdSystemName : p.Name;
-            string version = $"{S.Version} {p.CurrentVersion ?? S.Unknown}" + (p.Pending ? $" · {S.UpdPending}" : "");
-            Ui.Draw.TextFit(Fonts.BodyBold, name, box.X + 18, box.Y + 9, 360, Theme.Text);
-            Ui.Draw.TextFit(Fonts.Small, version, box.X + 18, box.Y + 36, 400, p.Pending ? Theme.Warning : Theme.TextDim);
+            RowInk ink = Ui.Draw.Row(_list, i);
+            float cy = r.Y + r.Height / 2, right = r.X + r.Width - 16;
 
             (string status, Color color) = StatusOf(row);
-            float right = box.X + box.Width - 18;
-            float cy = box.Y + box.Height / 2;
             if (row.Checking)
             {
-                Ui.Draw.Spinner(right - 12, cy, 12, App.Now, Theme.Accent);
+                Ui.Draw.Spinner(right - 12, cy, 12, App.Now, ink.Icon);
                 right -= 34;
             }
-            Ui.Draw.TextRight(Fonts.Body, Ui.Draw.Ellipsize(Fonts.Body, status, 330), right, cy - Fonts.Body.Size / 2f - 1, color);
+            right -= Ui.Draw.TextMidRight(Fonts.Small, status, right, cy, ink.Status(color), 330) + 20;
+
+            float x = r.X + 16;
+            string name = p.IsSystem ? S.UpdSystemName : p.Name;
+            string version = p.Pending ? S.UpdPending : $"{S.Version} {p.CurrentVersion ?? S.Unknown}";
+            Ui.Draw.TextMid(Fonts.BodyBold, name, x, r.Y + 26, ink.Text, right - x);
+            Ui.Draw.TextMid(Fonts.Small, version, x, r.Y + 54, p.Pending ? ink.Status(Theme.Warning) : ink.Value, right - x);
         }
         _list.EndClip();
     }
@@ -236,15 +232,14 @@ internal sealed class UpdateProgressScreen : Screen
 
     public override void Draw()
     {
-        var r = new Rectangle(110, 140, Theme.Width - 220, 172);
-        Ui.Draw.Panel(r, 16, Theme.Panel);
-        Ui.Draw.PanelOutline(r, 16, 1.5f, Theme.Separator);
-        Ui.Draw.TextFit(Fonts.Title, $"{_name} {_check.Manifest!.Version}", r.X + 32, r.Y + 28, r.Width - 64, Theme.Text);
+        var r = new Rectangle(100, 130, Theme.Width - 200, 178);
+        Ui.Draw.DialogPanel(r);
+        Ui.Draw.TextMid(Fonts.Title, $"{_name} {_check.Manifest!.Version}", r.X + 32, r.Y + 46, Theme.Text, r.Width - 64);
 
         if (_systemDone)
         {
-            Ui.Draw.CheckMark(r.X + 46, r.Y + 112, 26, Theme.Success);
-            Ui.Draw.Text(Fonts.Body, S.UpdSystemInstalled, r.X + 76, r.Y + 100, Theme.Text);
+            Icons.Draw(Icon.Check, r.X + 44, r.Y + 112, Theme.Success);
+            Ui.Draw.TextMid(Fonts.Small, S.UpdSystemInstalled, r.X + 68, r.Y + 112, Theme.Text);
             return;
         }
 
@@ -256,20 +251,20 @@ internal sealed class UpdateProgressScreen : Screen
             UpdateStage.Switching => S.UpdStageSwitching,
             _ => S.UpdStageDone,
         };
-        Ui.Draw.Text(Fonts.Body, stage, r.X + 32, r.Y + 84, Theme.TextDim);
+        Ui.Draw.TextMid(Fonts.Small, stage, r.X + 32, r.Y + 98, Theme.TextDim);
 
         long total = _progress.Total > 0 ? _progress.Total : _check.Manifest.Size;
         bool downloading = _progress.Stage == UpdateStage.Downloading;
         if (downloading)
-            Ui.Draw.TextRight(Fonts.Body, S.UpdProgressBytes(_progress.Done, total), r.X + r.Width - 32, r.Y + 84, Theme.Text);
+            Ui.Draw.TextMidRight(Fonts.Small, S.UpdProgressBytes(_progress.Done, total), r.X + r.Width - 32, r.Y + 98, Theme.Text);
         float fraction = !downloading ? 1 : total > 0 ? (float)_progress.Done / total : 0;
         var bar = new Rectangle(r.X + 32, r.Y + 126, r.Width - 64, 14);
         if (downloading || _progress.Stage == UpdateStage.Done)
-            Ui.Draw.ProgressBar(bar, fraction, Theme.Accent);
+            Ui.Draw.ProgressBar(bar, fraction, Theme.Accent, Theme.Raised);
         else
         {
             // Stages without byte counts: an indeterminate stripe.
-            Ui.Draw.Panel(bar, 7, Theme.Separator);
+            Ui.Draw.Panel(bar, 7, Theme.Raised);
             float w = bar.Width * 0.25f;
             float x = bar.X + (float)((App.Now * 0.8 % 1.0) * (bar.Width - w));
             Ui.Draw.Panel(new Rectangle(x, bar.Y, w, bar.Height), 7, Theme.Accent);
