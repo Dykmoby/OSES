@@ -3,7 +3,7 @@ using Raylib_cs;
 
 namespace Oses.Shell.Ui;
 
-internal enum Glyph { Cross, Circle, Triangle, Square, Start, Select, L1, R1, DPad }
+internal enum Glyph { Cross, Circle, Triangle, Square, Start, Select, L1, R1, L2, R2, L3, R3, DPad }
 
 /// <summary>Drawing helpers: text with ellipsis and wrapping, rounded panels, drawn icons and button glyphs.</summary>
 internal static class Draw
@@ -142,7 +142,7 @@ internal static class Draw
             }
             default:
             {
-                string label = g switch { Glyph.Start => "START", Glyph.Select => "SELECT", Glyph.L1 => "L1", _ => "R1" };
+                string label = GlyphLabel(g);
                 UiFont f = Fonts.Small;
                 float tw = Width(f, label) * 0.8f;
                 float w = MathF.Max(tw + 14, r * 2);
@@ -154,6 +154,19 @@ internal static class Draw
             }
         }
     }
+
+    /// <summary>Text of the pill-shaped glyphs (Start, Select, shoulders, stick presses).</summary>
+    public static string GlyphLabel(Glyph g) => g switch
+    {
+        Glyph.Start => "START", Glyph.Select => "SELECT", Glyph.L1 => "L1", Glyph.R1 => "R1",
+        Glyph.L2 => "L2", Glyph.R2 => "R2", Glyph.L3 => "L3", _ => "R3",
+    };
+
+    /// <summary>Pill glyphs are drawn from their left edge plus the radius, round ones from the centre.</summary>
+    public static bool IsPill(Glyph g) => g is not (Glyph.Cross or Glyph.Circle or Glyph.Triangle or Glyph.Square or Glyph.DPad);
+
+    /// <summary>Width <see cref="ButtonGlyph"/> takes for a glyph of radius 11.</summary>
+    public static float GlyphWidth(Glyph g) => IsPill(g) ? MathF.Max(Width(Fonts.Small, GlyphLabel(g)) * 0.8f + 14, 22) : 22;
 
     // ── Icons ──
 

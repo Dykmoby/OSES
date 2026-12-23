@@ -126,6 +126,8 @@ internal sealed class App : IDisposable
             catch (IOException ex) { Log.Warn($"gamepad mappings: {ex.Message}"); }
         }
 
+        GamepadConfig.Load();
+
         SynchronizationContext.SetSynchronizationContext(_sync);
         // SIGTERM (service stop): leave the loop so CloseWindow releases DRM and restores the console cleanly.
         using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; _terminate = true; });
@@ -160,6 +162,7 @@ internal sealed class App : IDisposable
 
             Screen top = Top;
             top.Update(input);
+            UpdateSaverInhibit();
 
             if (Status.Revision != _statusRevision) { _statusRevision = Status.Revision; _dirty = true; }
             if (_toast != null && now >= _toastUntil) { _toast = null; _dirty = true; }
@@ -169,7 +172,8 @@ internal sealed class App : IDisposable
             bool scriptDone = _script is { Finished: true } && _options.Frames == null;
             bool finalShot = (frameLimit || scriptDone) && _options.Screenshot != null;
 
-            if (_dirty || animate || finalShot || _pendingShot != null)
+            // While the video output is off (Wi-Fi scan) a new frame would turn it on again.
+            if (!ScreenOff && (_dirty || animate || finalShot || _pendingShot != null))
             {
                 _dirty = false;
                 _lastDraw = now;
@@ -234,6 +238,26 @@ internal sealed class App : IDisposable
             }
         }
         return _inputChangedAt >= 0 && now - _inputChangedAt >= 2;
+    }
+
+    private bool _saverInhibited;
+
+    /// <summary>No screensaver while the user waits for a command or an update: it stops this process.</summary>
+    private void UpdateSaverInhibit()
+    {
+        bool inhibit = _stack.Any(s => s is UpdateProgressScreen or BusyOverlay);
+        if (inhibit == _saverInhibited) return;
+        _saverInhibited = inhibit;
+        ScreensaverConfig.SetInhibit(inhibit);
+    }
+
+    /// <summary>The video output is off, nothing is drawn (see <see cref="SystemCommands.BlankScreenAsync"/>).</summary>
+    public bool ScreenOff { get; private set; }
+
+    public void SetScreenOff(bool off)
+    {
+        ScreenOff = off;
+        _dirty = true;
     }
 
     public bool Busy => _stack.Any(s => s.Animating);
@@ -342,21 +366,15 @@ internal sealed class App : IDisposable
         {
             Hint h = hints[i];
             float tw = Draw.Width(f, h.Label);
-            float gw = GlyphWidth(h.Glyph);
+            Glyph glyph = GamepadLayout.Shown(h.Glyph);
+            float gw = Draw.GlyphWidth(glyph);
             float start = x - tw - 8 - gw;
-            Draw.ButtonGlyph(h.Glyph, h.Glyph is Glyph.Start or Glyph.Select or Glyph.L1 or Glyph.R1 ? start + 11 : start + gw / 2, cy);
+            Draw.ButtonGlyph(glyph, Draw.IsPill(glyph) ? start + 11 : start + gw / 2, cy);
             Draw.Text(f, h.Label, x - tw, cy - f.Size / 2f - 1, Theme.Text);
             _hintRects.Add((new Rectangle(start - 8, y, x - start + 16, Theme.HintBarHeight), h.Action));
             x = start - 26;
         }
     }
-
-    private static float GlyphWidth(Glyph g) => g switch
-    {
-        Glyph.Start or Glyph.Select or Glyph.L1 or Glyph.R1 =>
-            MathF.Max(Draw.Width(Fonts.Small, g switch { Glyph.Start => "START", Glyph.Select => "SELECT", Glyph.L1 => "L1", _ => "R1" }) * 0.8f + 14, 22),
-        _ => 22,
-    };
 
     private void HandleHintTaps(InputFrame input)
     {

@@ -8,11 +8,11 @@ namespace Oses.Shell.Screens;
 
 internal sealed class SettingsScreen : Screen
 {
-    private enum Item { Wifi, TimeZone, DateTime, Volume, Updates, About, PowerOff }
+    private enum Item { Wifi, TimeZone, DateTime, Volume, Screensaver, Gamepad, Updates, About, PowerOff }
     private static readonly Item[] Items = Enum.GetValues<Item>();
 
     private readonly MainScreen _main;
-    private readonly ListView _list = new(new Rectangle(Theme.Margin, Theme.ContentTop + 8, Theme.Width - 2 * Theme.Margin, 7 * 52), 52) { Count = Items.Length };
+    private readonly ListView _list = new(new Rectangle(Theme.Margin, Theme.ContentTop + 8, Theme.Width - 2 * Theme.Margin, 8 * 46), 46) { Count = Items.Length };
 
     private string? _zone;
     private bool? _ntpSynced;
@@ -20,6 +20,7 @@ internal sealed class SettingsScreen : Screen
     private bool _volumeLoaded;
     private int _volumeTarget = -1;
     private bool _volumeApplying;
+    private string _saver = ScreensaverConfig.Load();
 
     public SettingsScreen(MainScreen main) => _main = main;
 
@@ -41,7 +42,11 @@ internal sealed class SettingsScreen : Screen
         App.Invalidate();
     }
 
-    public override void OnResume() => _ = LoadAsync();
+    public override void OnResume()
+    {
+        _saver = ScreensaverConfig.Load();
+        _ = LoadAsync();
+    }
 
     public override void Update(InputFrame input)
     {
@@ -69,6 +74,8 @@ internal sealed class SettingsScreen : Screen
             case Item.Volume:
                 if (_volume == null && _volumeLoaded) App.Push(Dialog.Message(S.VolumeHardwareTitle, S.VolumeHardwareText));
                 break;
+            case Item.Screensaver: App.Push(new ScreensaverScreen()); break;
+            case Item.Gamepad: App.Push(new GamepadScreen()); break;
             case Item.Updates: App.Push(new UpdatesScreen(_main)); break;
             case Item.About: App.Push(new AboutScreen()); break;
             case Item.PowerOff:
@@ -140,6 +147,7 @@ internal sealed class SettingsScreen : Screen
             string label = item switch
             {
                 Item.Wifi => S.Wifi, Item.TimeZone => S.TimeZone, Item.DateTime => S.DateTime, Item.Volume => S.Volume,
+                Item.Screensaver => S.Screensaver, Item.Gamepad => S.Gamepad,
                 Item.Updates => S.Updates, Item.About => S.About, _ => S.PowerOff,
             };
             Color labelColor = item == Item.PowerOff ? Theme.Danger : Theme.Text;
@@ -147,7 +155,7 @@ internal sealed class SettingsScreen : Screen
             Ui.Draw.Text(Fonts.Body, label, row.X + 18, ty, labelColor);
 
             float right = row.X + row.Width - 18;
-            if (item is Item.Wifi or Item.TimeZone or Item.DateTime or Item.Updates or Item.About)
+            if (item is Item.Wifi or Item.TimeZone or Item.DateTime or Item.Screensaver or Item.Gamepad or Item.Updates or Item.About)
             {
                 Ui.Draw.Chevron(right - 4, row.Y + row.Height / 2, 14, Theme.TextDim);
                 right -= 24;
@@ -159,6 +167,8 @@ internal sealed class SettingsScreen : Screen
                 Item.TimeZone => _zone ?? st.TimeZone ?? S.Loading,
                 Item.DateTime => FormatDate(st.Time) + (_ntpSynced == true ? $" · {S.DateTimeSynced}" : ""),
                 Item.Volume => !_volumeLoaded ? S.Loading : _volume == null ? S.VolumeHardware : null,
+                Item.Screensaver => S.SaverNameShort(_saver),
+                Item.Gamepad => GamepadLayout.Remap.IsDefault ? S.GamepadAsPrinted : S.GamepadChangedShort,
                 _ => null,
             };
             if (value != null)
@@ -173,7 +183,7 @@ internal sealed class SettingsScreen : Screen
                 Ui.Draw.ProgressBar(new Rectangle(barRight - 260, row.Y + row.Height / 2 - 5, 260, 10), pct / 100f, Theme.Accent);
             }
         }
-        _list.EndClip(scrollBar: false);
+        _list.EndClip();
     }
 
     internal static string FormatDate(DateTimeOffset t) =>

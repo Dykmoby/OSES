@@ -114,6 +114,21 @@ internal static class RunFiles
         }
     }
 
+    /// <summary>A string field of <c>/data/config/system.json</c>, or null.</summary>
+    public static string? GetSystemConfigString(string name)
+    {
+        try
+        {
+            return File.Exists(SystemConfigPath) && JsonNode.Parse(File.ReadAllText(SystemConfigPath)) is JsonObject o &&
+                o[name] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Warn($"system.json: {ex.Message}");
+            return null;
+        }
+    }
+
     /// <summary>
     /// Sets one field of <c>/data/config/system.json</c>, keeping unknown fields as they are.
     /// </summary>

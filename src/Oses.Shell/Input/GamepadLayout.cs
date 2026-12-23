@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using Oses.Sdk;
+using Oses.Shell.Ui;
 using Raylib_cs;
 
 namespace Oses.Shell.Input;
@@ -25,22 +27,89 @@ internal static class GamepadLayout
             ? v == "1"
             : OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
-    public static readonly (GamepadButton Button, Act Action)[] Buttons = Build();
+    /// <summary>What the game's buttons do in the shell (the game's ✕ confirms wherever it is on the pad).</summary>
+    private static readonly (PadButton GameButton, Act Action)[] Actions =
+    [
+        (PadButton.Cross, Act.Confirm),
+        (PadButton.Circle, Act.Back),
+        (PadButton.Triangle, Act.Triangle),
+        (PadButton.Square, Act.Square),
+        (PadButton.Start, Act.Menu),
+        (PadButton.Select, Act.Select),
+        (PadButton.L1, Act.L1),
+        (PadButton.R1, Act.R1),
+    ];
 
-    private static (GamepadButton, Act)[] Build()
+    /// <summary>The system button remap (<c>/data/config/gamepad.json</c>), applied to the shell's own buttons too.</summary>
+    public static GamepadRemap Remap { get; private set; } = GamepadRemap.Default;
+
+    /// <summary>Raylib button → shell action, after the remap.</summary>
+    public static (GamepadButton Button, Act Action)[] Buttons { get; private set; } = Build(GamepadRemap.Default);
+
+    public static void Apply(GamepadRemap remap)
+    {
+        Remap = remap;
+        Buttons = Build(remap);
+    }
+
+
+    private static (GamepadButton, Act)[] Build(GamepadRemap remap) =>
+        [.. Actions.Select(a => (RaylibButton(remap.PhysicalFor(a.GameButton)), a.Action))];
+
+    /// <summary>The raylib button a physical button of the pad arrives as.</summary>
+    public static GamepadButton RaylibButton(PadButton physical)
     {
         bool swap = IsDrm && DrmSwapsTriangleAndSquare;
-        return
-        [
-            (GamepadButton.RightFaceDown, Act.Confirm),                          // ✕
-            (GamepadButton.RightFaceRight, Act.Back),                            // ○
-            (GamepadButton.RightFaceUp, swap ? Act.Square : Act.Triangle),       // △ (□ on DRM)
-            (GamepadButton.RightFaceLeft, swap ? Act.Triangle : Act.Square),     // □ (△ on DRM)
-            (GamepadButton.MiddleRight, Act.Menu),                               // Start
-            (GamepadButton.MiddleLeft, Act.Select),                              // Select
-            (GamepadButton.LeftTrigger1, Act.L1),
-            (GamepadButton.RightTrigger1, Act.R1),
-        ];
+        return physical switch
+        {
+            PadButton.Cross => GamepadButton.RightFaceDown,
+            PadButton.Circle => GamepadButton.RightFaceRight,
+            PadButton.Triangle => swap ? GamepadButton.RightFaceLeft : GamepadButton.RightFaceUp,
+            PadButton.Square => swap ? GamepadButton.RightFaceUp : GamepadButton.RightFaceLeft,
+            PadButton.Select => GamepadButton.MiddleLeft,
+            PadButton.Start => GamepadButton.MiddleRight,
+            PadButton.L1 => GamepadButton.LeftTrigger1,
+            PadButton.R1 => GamepadButton.RightTrigger1,
+            PadButton.L2 => GamepadButton.LeftTrigger2,
+            PadButton.R2 => GamepadButton.RightTrigger2,
+            PadButton.L3 => GamepadButton.LeftThumb,
+            _ => GamepadButton.RightThumb,
+        };
+    }
+
+    /// <summary>The physical button pressed this tick on any pad, ignoring the remap (for assigning buttons).</summary>
+    public static PadButton? PressedPhysical()
+    {
+        foreach (int pad in Pads)
+            foreach (PadButton b in Enum.GetValues<PadButton>())
+                if (Raylib.IsGamepadButtonPressed(pad, RaylibButton(b)))
+                    return b;
+        return null;
+    }
+
+    public static Glyph GlyphOf(PadButton b) => b switch
+    {
+        PadButton.Cross => Glyph.Cross, PadButton.Circle => Glyph.Circle, PadButton.Square => Glyph.Square,
+        PadButton.Triangle => Glyph.Triangle, PadButton.Select => Glyph.Select, PadButton.Start => Glyph.Start,
+        PadButton.L1 => Glyph.L1, PadButton.R1 => Glyph.R1, PadButton.L2 => Glyph.L2, PadButton.R2 => Glyph.R2,
+        PadButton.L3 => Glyph.L3, _ => Glyph.R3,
+    };
+
+    /// <summary>
+    /// Screens name buttons by the game's button (✕ = confirm); this is the glyph of the physical button that
+    /// does it now.
+    /// </summary>
+    public static Glyph Shown(Glyph g)
+    {
+        PadButton? game = g switch
+        {
+            Glyph.Cross => PadButton.Cross, Glyph.Circle => PadButton.Circle, Glyph.Square => PadButton.Square,
+            Glyph.Triangle => PadButton.Triangle, Glyph.Select => PadButton.Select, Glyph.Start => PadButton.Start,
+            Glyph.L1 => PadButton.L1, Glyph.R1 => PadButton.R1, Glyph.L2 => PadButton.L2, Glyph.R2 => PadButton.R2,
+            Glyph.L3 => PadButton.L3, Glyph.R3 => PadButton.R3,
+            _ => null,
+        };
+        return game is { } b ? GlyphOf(Remap.PhysicalFor(b)) : g;
     }
 
     /// <summary>Raylib supports up to 4 gamepads.</summary>

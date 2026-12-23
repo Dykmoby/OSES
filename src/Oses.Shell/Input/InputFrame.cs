@@ -11,6 +11,8 @@ internal enum Act { Up, Down, Left, Right, Confirm, Back, Menu, Square, Triangle
 internal sealed class InputFrame
 {
     public readonly List<Act> Actions = new(4);
+    /// <summary>Directions in <see cref="Actions"/> that come from holding the button, not from a new press.</summary>
+    public readonly List<Act> Repeats = new(4);
     /// <summary>Finger/mouse released without dragging: a tap at this point.</summary>
     public Vector2? Tap;
     /// <summary>Where the current touch started (valid while <see cref="PointerDown"/> or on the tick of a tap).</summary>
@@ -24,11 +26,13 @@ internal sealed class InputFrame
     public bool EnterKey;
 
     public bool Has(Act a) => Actions.Contains(a);
+    public bool IsRepeat(Act a) => Repeats.Contains(a);
     public bool Any => Actions.Count > 0 || Tap.HasValue || DragY != 0 || Typed.Length > 0 || EnterKey;
 
     public void Clear()
     {
         Actions.Clear();
+        Repeats.Clear();
         Tap = null;
         DragY = 0;
         Typed = "";
@@ -80,6 +84,7 @@ internal sealed class InputReader
             {
                 _lastRepeat[d] = now;
                 f.Actions.Add(Directions[d]);
+                f.Repeats.Add(Directions[d]);
             }
         }
 

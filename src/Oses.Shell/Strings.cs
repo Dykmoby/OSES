@@ -62,6 +62,49 @@ internal static class S
     public const string Volume = "Громкость";
     public const string About = "О системе";
     public const string PowerOff = "Выключить";
+    public const string Gamepad = "Кнопки геймпада";
+    public const string Screensaver = "Заставка";
+
+    // ── Заставка ──
+    public const string SaverIntro = "Включается через минуту без нажатий, через 10 минут консоль засыпает.";
+    public const string SaverPreview = "Посмотреть";
+    public const string SaverPreviewPc = "Заставки рисует oses-idle, на ПК их нет.";
+    public static string SaverName(string id) => id switch
+    {
+        "stars" => "Звёзды",
+        "logo" => "Логотип OSES",
+        "clock" => "Часы",
+        "rain" => "Матрица",
+        "lava" => "Лава-лампа",
+        _ => "Случайная каждый раз",
+    };
+    /// <summary>For the value column of the settings list.</summary>
+    public static string SaverNameShort(string id) => id == "random" ? "случайная" : SaverName(id);
+
+    // ── Кнопки геймпада ──
+    public const string GamepadIntro = "Слева — кнопка, которую ждёт игра, справа — какую нажимать.";
+    public const string GamepadAssign = "Назначить";
+    public const string GamepadReset = "Вернуть как было";
+    public const string GamepadAsPrinted = "как на корпусе";
+    public const string GamepadChangedShort = "переназначены";
+    public const string GamepadChanged = "Сохранено. Игры увидят новые кнопки при следующем запуске.";
+    public const string GamepadResetDone = "Кнопки снова как на корпусе.";
+    public const string GamepadCaptureTitle = "Нажмите кнопку";
+    public const string GamepadCaptureText = "Нажмите на геймпаде кнопку, которая будет работать как эта. Кнопка, которая была на ней, займёт старое место.";
+    public static string GamepadCaptureCountdown(int seconds) => $"Отмена через {seconds} с или касанием экрана";
+    public static string GamepadSaveFailed(string error) => $"Не удалось сохранить: {error}";
+    public static string GamepadButtonRole(Oses.Sdk.PadButton b) => b switch
+    {
+        Oses.Sdk.PadButton.Cross => "подтвердить, основное действие",
+        Oses.Sdk.PadButton.Circle => "назад, отмена",
+        Oses.Sdk.PadButton.Square => "действие",
+        Oses.Sdk.PadButton.Triangle => "действие",
+        Oses.Sdk.PadButton.Select => "доп. меню",
+        Oses.Sdk.PadButton.Start => "меню, пауза",
+        Oses.Sdk.PadButton.L1 or Oses.Sdk.PadButton.R1 => "листать, переключать",
+        Oses.Sdk.PadButton.L2 or Oses.Sdk.PadButton.R2 => "курок",
+        _ => "нажатие стика",
+    };
     public const string DateTimeSynced = "по сети";
     public const string VolumeHardware = "ручка на корпусе";
     public const string VolumeHardwareTitle = "Громкость";
@@ -84,6 +127,7 @@ internal static class S
     public const string WifiCurrent = "Подключено к";
     public const string WifiNotConnected = "Не подключено";
     public const string WifiScanning = "Поиск сетей…";
+    public const string WifiBlankNote = "Экран погаснет на 10 секунд: его сигнал мешает Wi-Fi искать сети.";
     public const string WifiNoNetworks = "Сети не найдены";
     public const string WifiRescan = "Обновить";
     public const string WifiForget = "Забыть";

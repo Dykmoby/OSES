@@ -25,6 +25,7 @@ internal sealed class FakeSystemCommands : SystemCommands
     private readonly bool _ntp = Environment.GetEnvironmentVariable("OSES_SHELL_FAKE_NTP") == "yes";
     private readonly bool _noVolume = Environment.GetEnvironmentVariable("OSES_SHELL_FAKE_VOLUME") == "none";
     private TimeSpan _clockShift;
+    private int _found;
 
     public override bool IsFake => true;
 
@@ -34,20 +35,22 @@ internal sealed class FakeSystemCommands : SystemCommands
     public string Zone { get { lock (_lock) return _zone; } }
     public TimeSpan ClockShift { get { lock (_lock) return _clockShift; } }
 
-    public override async Task<(IReadOnlyList<WifiNetwork>? Networks, string? Error)> ScanWifiAsync(CancellationToken ct = default)
+    public override async Task<(IReadOnlyList<WifiNetwork>? Networks, string? Error)> ScanWifiAsync(bool rescan, CancellationToken ct = default)
     {
-        await Task.Delay(900, ct);
+        // Like the console: the cache knows only the connected network, each pass finds a few more.
+        await Task.Delay(rescan ? 500 : 50, ct);
         lock (_lock)
         {
-            List<WifiNetwork> list = _air
+            _found = rescan ? _found + 2 : 1;
+            List<WifiNetwork> list = _air.Take(_found)
                 .Select(a => new WifiNetwork(a.Ssid, a.Signal, a.Secured, a.Ssid == _connected, _saved.FirstOrDefault(s => s.Ssid == a.Ssid)?.Uuid))
                 .ToList();
-            list.Sort((a, b) => a.InUse != b.InUse ? (a.InUse ? -1 : 1)
-                : (a.SavedUuid != null) != (b.SavedUuid != null) ? (a.SavedUuid != null ? -1 : 1)
-                : b.Signal.CompareTo(a.Signal));
+            list.Sort(WifiNetwork.Compare);
             return (list, null);
         }
     }
+
+    public override Task<IAsyncDisposable?> BlankScreenAsync() => Task.FromResult<IAsyncDisposable?>(null);
 
     public override Task<IReadOnlyList<SavedWifi>> GetSavedWifiAsync(CancellationToken ct = default)
     {

@@ -11,7 +11,7 @@ internal sealed class MainScreen : Screen
 {
     private const int Columns = 3;
     private const float TileW = 236, TileH = 172, Gap = 18;
-    private const float IconSize = 100;
+    private const float IconSize = 96;
 
     private IReadOnlyList<InstalledPackage> _games = [];
     private readonly Dictionary<string, Texture2D?> _icons = new();
@@ -83,10 +83,11 @@ internal sealed class MainScreen : Screen
             {
                 case Act.Left: if (_selected % Columns > 0) _selected--; break;
                 case Act.Right: if (_selected % Columns < Columns - 1 && _selected + 1 < _games.Count) _selected++; break;
-                case Act.Up: if (_selected >= Columns) _selected -= Columns; break;
-                case Act.Down:
-                    if (_selected + Columns < _games.Count) _selected += Columns;
-                    else if (_selected / Columns < (_games.Count - 1) / Columns) _selected = _games.Count - 1;
+                case Act.Up or Act.Down when _games.Count > 0:
+                    int rows = (_games.Count + Columns - 1) / Columns;
+                    int row = ListView.Step(_selected / Columns, a == Act.Up ? -1 : +1, rows, input.IsRepeat(a));
+                    // The last row may be shorter: take its last tile then.
+                    if (row != _selected / Columns) _selected = Math.Min(row * Columns + _selected % Columns, _games.Count - 1);
                     break;
                 case Act.Confirm: if (_games.Count > 0) Launch(_games[_selected]); return;
                 case Act.Triangle: App.Push(new UpdatesScreen(this)); return;
@@ -220,7 +221,7 @@ internal sealed class MainScreen : Screen
         Ui.Draw.Panel(r, 14, selected ? Theme.PanelHover : Theme.Panel);
         if (selected) Ui.Draw.PanelOutline(r, 14, 3, Theme.Accent);
 
-        var iconRect = new Rectangle(r.X + (r.Width - IconSize) / 2, r.Y + 12, IconSize, IconSize);
+        var iconRect = new Rectangle(r.X + (r.Width - IconSize) / 2, r.Y + 14, IconSize, IconSize);
         if (Icon(g) is { } tex)
         {
             Raylib.DrawTexturePro(tex, new Rectangle(0, 0, tex.Width, tex.Height), iconRect, default, 0, Color.White);

@@ -6,7 +6,14 @@ using System.Text.RegularExpressions;
 namespace Oses.Shell.Services;
 
 /// <param name="Device">Wi-Fi interface that sees the network (strongest signal); connecting activates it there.</param>
-internal sealed record WifiNetwork(string Ssid, int Signal, bool Secured, bool InUse, string? SavedUuid, string? Device = null);
+internal sealed record WifiNetwork(string Ssid, int Signal, bool Secured, bool InUse, string? SavedUuid, string? Device = null)
+{
+    /// <summary>Order in the list: the connected one, then saved ones, then by signal.</summary>
+    public static int Compare(WifiNetwork a, WifiNetwork b) =>
+        a.InUse != b.InUse ? (a.InUse ? -1 : 1)
+        : (a.SavedUuid != null) != (b.SavedUuid != null) ? (a.SavedUuid != null ? -1 : 1)
+        : b.Signal.CompareTo(a.Signal);
+}
 internal sealed record SavedWifi(string Name, string Uuid, string Ssid);
 internal sealed record VolumeInfo(string Control, int Percent);
 
@@ -30,9 +37,20 @@ internal partial class SystemCommands
 
     // ── Wi-Fi (NetworkManager) ──
 
-    public virtual async Task<(IReadOnlyList<WifiNetwork>? Networks, string? Error)> ScanWifiAsync(CancellationToken ct = default)
+    /// <summary>How many scans of about a second find the networks around: a single one hears weak ones only by luck.</summary>
+    public const int WifiScanPasses = 8;
+
+    /// <summary>
+    /// The networks NetworkManager knows now; with <paramref name="rescan"/>, after listening to the air first.
+    /// NetworkManager's own scan needs a login session (polkit): nmcli then silently returns the old list, i.e. only
+    /// the connected network. wpa_supplicant's control socket is open to the group netdev, and NetworkManager sees
+    /// what wpa_supplicant finds. (<c>iw scan</c> was tried too: it sometimes never exits.)
+    /// </summary>
+    public virtual async Task<(IReadOnlyList<WifiNetwork>? Networks, string? Error)> ScanWifiAsync(bool rescan, CancellationToken ct = default)
     {
-        string[] listArgs = ["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE,DEVICE", "dev", "wifi", "list", "--rescan", "auto"];
+        if (rescan && !await ScanAirAsync(ct))
+            await RunAsync("sudo", ["-n", "nmcli", "device", "wifi", "rescan"], TimeSpan.FromSeconds(10), ct);
+        string[] listArgs = ["-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE,DEVICE", "dev", "wifi", "list", "--rescan", "no"];
         ProcessResult r = await RunAsync("nmcli", listArgs, TimeSpan.FromSeconds(25), ct);
         if (r.Code != 0)
             r = await RunAsync("sudo", ["-n", "nmcli", .. listArgs], TimeSpan.FromSeconds(25), ct);
@@ -61,10 +79,71 @@ internal partial class SystemCommands
             bySsid[n.Ssid] = n;
         }
         List<WifiNetwork> list = [.. bySsid.Values];
-        list.Sort((a, b) => a.InUse != b.InUse ? (a.InUse ? -1 : 1)
-            : (a.SavedUuid != null) != (b.SavedUuid != null) ? (a.SavedUuid != null ? -1 : 1)
-            : b.Signal.CompareTo(a.Signal));
+        list.Sort(WifiNetwork.Compare);
         return (list, null);
+    }
+
+    /// <summary>One active scan on every Wi-Fi interface. False if none could be started.</summary>
+    private static async Task<bool> ScanAirAsync(CancellationToken ct)
+    {
+        string[] devices;
+        try { devices = [.. Directory.GetFileSystemEntries("/run/wpa_supplicant", "wlan*").Select(d => Path.GetFileName(d)!)]; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        bool any = false;
+        foreach (string device in devices)
+        {
+            ProcessResult r = await RunAsync("/usr/sbin/wpa_cli", ["-i", device, "scan", "TYPE=ONLY"], TimeSpan.FromSeconds(5), ct);
+            if (r.Code == 0 && r.Out.Trim() is "OK" or "FAIL-BUSY") any = true;
+            else Log.Warn($"wpa_cli scan {device}: {(r.Out + r.Err).Trim()}");
+        }
+        if (any) await Task.Delay(1000, ct); // 13 channels take 0.92 s
+        return any;
+    }
+
+    /// <summary>
+    /// Turns the video output off until the result is disposed; the caller must not draw meanwhile. Null if that is
+    /// not possible. The HDMI signal of the panel lies right under the 2.4 GHz band: with the picture on, the console
+    /// heard no neighbour networks in 26 scans, with the output off six of them in 13 (measured 2026-12-23).
+    /// </summary>
+    public virtual async Task<IAsyncDisposable?> BlankScreenAsync()
+    {
+        string tool = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "bin", "oses-idle"));
+        var psi = new ProcessStartInfo(tool) { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false };
+        psi.ArgumentList.Add("--blank");
+        psi.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+        try
+        {
+            var blank = new Blank(Process.Start(psi) ?? throw new InvalidOperationException("not started"));
+            if (await blank.IsOffAsync()) return blank;
+            await blank.DisposeAsync();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Log.Warn($"{tool}: {ex.Message}");
+        }
+        return null;
+    }
+
+    /// <summary>A running <c>oses-idle --blank</c>: it turns the output on again when its stdin closes.</summary>
+    private sealed class Blank(Process process) : IAsyncDisposable
+    {
+        private static readonly TimeSpan Limit = TimeSpan.FromSeconds(3);
+
+        public async Task<bool> IsOffAsync()
+        {
+            try { return await process.StandardOutput.ReadLineAsync().WaitAsync(Limit) == "off"; }
+            catch (TimeoutException) { return false; }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            using (process)
+            {
+                process.StandardInput.Close();
+                try { await process.WaitForExitAsync().WaitAsync(Limit); }
+                catch (TimeoutException) { process.Kill(); }
+            }
+        }
     }
 
     public virtual async Task<IReadOnlyList<SavedWifi>> GetSavedWifiAsync(CancellationToken ct = default)

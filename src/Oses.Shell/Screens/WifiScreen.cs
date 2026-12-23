@@ -7,7 +7,7 @@ namespace Oses.Shell.Screens;
 
 /// <summary>
 /// Networks around: ✕ connects (asks for a password with the on-screen keyboard if needed), □ forgets a saved
-/// network, △ rescans.
+/// network, △ rescans. A scan turns the picture off for a few seconds (<see cref="SystemCommands.BlankScreenAsync"/>).
 /// </summary>
 internal sealed class WifiScreen : Screen
 {
@@ -16,9 +16,18 @@ internal sealed class WifiScreen : Screen
         Theme.ContentBottom - Theme.ContentTop - HeaderH - 4), 50);
     private IReadOnlyList<WifiNetwork> _networks = [];
     private bool _scanning;
+    /// <summary>Number of the current scan; a scan stops when this moves on.</summary>
+    private int _scan;
+    /// <summary>The screen is about to go dark: the note about it is shown.</summary>
+    private bool _note;
+    /// <summary>Everything heard since the screen was opened, by SSID.</summary>
+    private readonly Dictionary<string, WifiNetwork> _found = new(StringComparer.Ordinal);
+    private static readonly TimeSpan NoteTime = TimeSpan.FromSeconds(1.8);
     private string? _error;
 
     public override void OnOpen() => _ = ScanAsync();
+
+    public override void OnClose() => StopScan();
 
     public override string Title => S.WifiTitle;
     public override bool Animating => _scanning;
@@ -38,36 +47,83 @@ internal sealed class WifiScreen : Screen
 
     private WifiNetwork? Selected => _networks.Count > 0 ? _networks[Math.Clamp(_list.Selected, 0, _networks.Count - 1)] : null;
 
-    private async Task ScanAsync()
+    /// <param name="air">Listen to the air (several seconds, dark screen); false: only what is known already.</param>
+    private async Task ScanAsync(bool air = true)
     {
-        if (_scanning) return;
+        int scan = ++_scan;
         _scanning = true;
         _error = null;
         App.Invalidate();
-        string? keep = Selected?.Ssid;
-        var (networks, error) = await App.Sys.ScanWifiAsync();
+        // The known networks at once, then a few passes over the air: the list grows as they are heard.
+        IAsyncDisposable? blank = null;
+        try
+        {
+            for (int pass = 0; pass <= (air ? SystemCommands.WifiScanPasses : 0); pass++)
+            {
+                if (pass == 1)
+                {
+                    _note = true;
+                    App.Invalidate();
+                    await Task.Delay(NoteTime); // let the user read why the screen goes dark
+                    _note = false;
+                    if (scan != _scan) return;
+                    App.SetScreenOff(true);
+                    blank = await App.Sys.BlankScreenAsync();
+                    if (blank == null) App.SetScreenOff(false);
+                }
+                var (networks, error) = await App.Sys.ScanWifiAsync(rescan: pass > 0);
+                if (scan != _scan) return;
+                if (networks == null)
+                {
+                    _error = S.WifiScanFailed(error ?? "");
+                    break;
+                }
+                // A pass can miss a network an earlier one heard: keep it, but it is not the connected one any more.
+                foreach (string ssid in _found.Keys.ToList()) _found[ssid] = _found[ssid] with { InUse = false };
+                foreach (WifiNetwork n in networks) _found[n.Ssid] = n;
+                Show([.. _found.Values]);
+            }
+        }
+        finally
+        {
+            if (blank != null)
+            {
+                await blank.DisposeAsync();
+                App.SetScreenOff(false);
+            }
+        }
+        if (scan != _scan) return;
         _scanning = false;
-        if (networks != null)
-        {
-            _networks = networks;
-            _list.Count = networks.Count;
-            int idx = keep == null ? 0 : Math.Max(0, networks.ToList().FindIndex(n => n.Ssid == keep));
-            _list.Selected = idx;
-            _list.EnsureVisible();
-        }
-        else
-        {
-            _error = S.WifiScanFailed(error ?? "");
-        }
+        App.Invalidate();
+    }
+
+    private void StopScan()
+    {
+        _scan++;
+        _scanning = false;
+    }
+
+    /// <summary>Replaces the list, keeping the selection on the same network.</summary>
+    private void Show(List<WifiNetwork> networks)
+    {
+        string? keep = Selected?.Ssid;
+        networks.Sort(WifiNetwork.Compare);
+        // The first row is selected until the user moves: do not drag the selection down with a growing list.
+        int index = keep == null || _list.Selected == 0 ? 0 : Math.Max(0, networks.FindIndex(n => n.Ssid == keep));
+        _networks = networks;
+        _list.Count = networks.Count;
+        _list.Selected = index;
+        _list.EnsureVisible();
         App.Invalidate();
     }
 
     public override void Update(InputFrame input)
     {
+        if (App.ScreenOff && !input.Has(Act.Back)) return; // do not choose anything blindly
         int activated = _list.Update(input, out bool changed);
         if (changed) App.Invalidate();
         if (input.Has(Act.Back)) { Close(); return; }
-        if (input.Has(Act.Triangle)) { _ = ScanAsync(); return; }
+        if (input.Has(Act.Triangle)) { if (!_scanning) _ = ScanAsync(); return; }
         if (input.Has(Act.Square) && Selected is { SavedUuid: not null } saved) { AskForget(saved); return; }
         if (activated >= 0 && activated < _networks.Count) Activate(_networks[activated]);
     }
@@ -98,6 +154,7 @@ internal sealed class WifiScreen : Screen
 
     private async Task RunConnectAsync(string ssid, Func<Task<CommandResult>> connect)
     {
+        StopScan(); // the radio cannot listen and connect at once
         var busy = new BusyOverlay(S.WifiConnecting);
         App.Push(busy);
         CommandResult r = await connect();
@@ -105,7 +162,7 @@ internal sealed class WifiScreen : Screen
         App.Status.Refresh();
         if (r.Ok) App.Toast(S.WifiConnectedTo(ssid));
         else App.Push(Dialog.Message(S.Error, S.WifiConnectFailed(r.Error!)));
-        await ScanAsync();
+        await ScanAsync(air: false);
     }
 
     private void AskForget(WifiNetwork n) =>
@@ -118,8 +175,9 @@ internal sealed class WifiScreen : Screen
         CommandResult r = await App.Sys.ForgetWifiAsync(n.SavedUuid!);
         App.Pop(busy);
         App.Status.Refresh();
-        if (!r.Ok) App.Push(Dialog.Message(S.Error, r.Error!));
-        await ScanAsync();
+        if (r.Ok) _found[n.Ssid] = n with { SavedUuid = null };
+        else App.Push(Dialog.Message(S.Error, r.Error!));
+        await ScanAsync(air: false);
     }
 
     public override void Draw()
@@ -139,6 +197,8 @@ internal sealed class WifiScreen : Screen
             Ui.Draw.Paragraph(Fonts.Body, _error, Theme.Margin + 40, 200, Theme.Width - 2 * Theme.Margin - 80, Theme.Danger, center: true);
             return;
         }
+        if (_note)
+            Ui.Draw.TextCentered(Fonts.Body, S.WifiBlankNote, new Rectangle(0, Theme.ContentBottom - 44, Theme.Width, 40), Theme.Warning);
         if (_networks.Count == 0)
         {
             if (!_scanning)

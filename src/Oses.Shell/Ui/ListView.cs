@@ -4,7 +4,8 @@ using Raylib_cs;
 namespace Oses.Shell.Ui;
 
 /// <summary>
-/// Vertical list state: selection, scrolling (D-pad, L1/R1 pages, touch drag, wheel) and taps.
+/// Vertical list state: selection, scrolling (D-pad, L1/R1 pages, touch drag, wheel) and taps. Up on the first row
+/// goes to the last one and back, but only on a new press: holding the button stops at the end.
 /// The owner draws the rows using <see cref="RowRect"/> inside a scissor of <see cref="Area"/>.
 /// </summary>
 internal sealed class ListView
@@ -48,8 +49,8 @@ internal sealed class ListView
         {
             switch (a)
             {
-                case Act.Up: Selected = Math.Max(0, Selected - 1); break;
-                case Act.Down: Selected = Math.Min(Count - 1, Selected + 1); break;
+                case Act.Up: Selected = Step(Selected, -1, Count, input.IsRepeat(a)); break;
+                case Act.Down: Selected = Step(Selected, +1, Count, input.IsRepeat(a)); break;
                 case Act.L1: Selected = Math.Max(0, Selected - PageRows); break;
                 case Act.R1: Selected = Math.Min(Count - 1, Selected + PageRows); break;
                 case Act.Confirm: activated = Selected; break;
@@ -73,6 +74,13 @@ internal sealed class ListView
         Selected = Math.Clamp(Selected, 0, Count - 1);
         changed = Selected != before || Scroll != scrollBefore || activated >= 0;
         return activated;
+    }
+
+    /// <summary>The neighbour of <paramref name="i"/>, wrapping around the ends unless the button is being held.</summary>
+    public static int Step(int i, int delta, int count, bool held)
+    {
+        int next = i + delta;
+        return next >= 0 && next < count ? next : held ? i : next < 0 ? count - 1 : 0;
     }
 
     public void EnsureVisible()
