@@ -27,6 +27,7 @@
  * Paths: $OSES_DATA_DIR (default /data), $OSES_RUN_DIR (default /run/oses).
  */
 #define _GNU_SOURCE
+#include "../common/json.h"
 #include "../common/util.h"
 
 #include <ctype.h>
@@ -60,7 +61,7 @@ static const double BACKOFF[] = { 1, 2, 5, 10, 30 };
 
 static const char *g_data, *g_run;
 static char g_sock[PATH_MAX], g_launch[PATH_MAX], g_pidfile[PATH_MAX],
-            g_home[PATH_MAX], g_lastexit[PATH_MAX], g_sysdir[PATH_MAX];
+            g_home[PATH_MAX], g_lastexit[PATH_MAX], g_sysdir[PATH_MAX], g_shellpid[PATH_MAX];
 static sigset_t g_sigs;
 static int g_stop;          /* signal number that asked us to stop, 0 = none */
 
@@ -110,6 +111,7 @@ static void vt_restore(void)
 static void finish(int code)
 {
     unlink(g_pidfile);
+    unlink(g_shellpid);
     unlink(g_home);
     vt_restore();
     log_info("exiting with %d", code);
@@ -168,6 +170,17 @@ static void signal_group(pid_t pgid, int sig)
 {
     if (kill(-pgid, sig) < 0 && errno == ESRCH)
         kill(pgid, sig);  /* not a group leader yet (setsid race) */
+    if (sig == SIGTERM)
+        kill(-pgid, SIGCONT);  /* oses-idle may have it frozen under a screensaver */
+}
+
+/* Publishes the pid of the program that owns the screen (for oses-statusd and oses-idle). */
+static void write_pid_file(const char *path, pid_t pid)
+{
+    char buf[32];
+    int n = snprintf(buf, sizeof buf, "%d\n", (int)pid);
+    if (write_file_atomic(path, buf, (size_t)n, 0) < 0)
+        log_err("%s: %s", path, strerror(errno));
 }
 
 /* After the main process of a group exited, other members may still run and
@@ -239,179 +252,6 @@ static void describe_status(char *buf, size_t n, int st)
         snprintf(buf, n, "signal %d (%s)", WTERMSIG(st), strsignal(WTERMSIG(st)));
     else
         snprintf(buf, n, "status 0x%x", st);
-}
-
-/* ---------------------------------------------------------------- tiny JSON reader */
-
-static const char *skip_ws(const char *p)
-{
-    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
-        p++;
-    return p;
-}
-
-static int hex4(const char *p, unsigned *v)
-{
-    *v = 0;
-    for (int i = 0; i < 4; i++) {
-        int c = p[i];
-        *v <<= 4;
-        if (c >= '0' && c <= '9') *v |= (unsigned)(c - '0');
-        else if (c >= 'a' && c <= 'f') *v |= (unsigned)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') *v |= (unsigned)(c - 'A' + 10);
-        else return -1;
-    }
-    return 0;
-}
-
-/* Parses the JSON string at p (on its opening quote), decoding it into out
- * when out != NULL. Returns the position after the closing quote, or NULL. */
-static const char *parse_string(const char *p, char *out, size_t n)
-{
-    if (*p != '"')
-        return NULL;
-    p++;
-    size_t len = 0;
-    while (*p != '"') {
-        unsigned c = (unsigned char)*p;
-        char tmp[4];
-        size_t tl = 1;
-        if (c < 0x20)
-            return NULL;  /* includes the terminating NUL */
-        if (c != '\\') {
-            tmp[0] = (char)c;
-            p++;
-        } else {
-            p++;
-            switch (*p) {
-            case '"': tmp[0] = '"'; break;
-            case '\\': tmp[0] = '\\'; break;
-            case '/': tmp[0] = '/'; break;
-            case 'b': tmp[0] = '\b'; break;
-            case 'f': tmp[0] = '\f'; break;
-            case 'n': tmp[0] = '\n'; break;
-            case 'r': tmp[0] = '\r'; break;
-            case 't': tmp[0] = '\t'; break;
-            case 'u': {
-                unsigned cp, lo;
-                if (hex4(p + 1, &cp) < 0)
-                    return NULL;
-                p += 4;
-                if (cp >= 0xD800 && cp <= 0xDBFF) {
-                    if (p[1] != '\\' || p[2] != 'u' || hex4(p + 3, &lo) < 0 || lo < 0xDC00 || lo > 0xDFFF)
-                        return NULL;
-                    p += 6;
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                } else if ((cp >= 0xDC00 && cp <= 0xDFFF) || cp == 0) {
-                    return NULL;
-                }
-                if (cp < 0x80) {
-                    tmp[0] = (char)cp;
-                } else if (cp < 0x800) {
-                    tmp[0] = (char)(0xC0 | (cp >> 6));
-                    tmp[1] = (char)(0x80 | (cp & 0x3F));
-                    tl = 2;
-                } else if (cp < 0x10000) {
-                    tmp[0] = (char)(0xE0 | (cp >> 12));
-                    tmp[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                    tmp[2] = (char)(0x80 | (cp & 0x3F));
-                    tl = 3;
-                } else {
-                    tmp[0] = (char)(0xF0 | (cp >> 18));
-                    tmp[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
-                    tmp[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-                    tmp[3] = (char)(0x80 | (cp & 0x3F));
-                    tl = 4;
-                }
-                break;
-            }
-            default:
-                return NULL;
-            }
-            p++;
-        }
-        if (out) {
-            if (len + tl >= n)
-                return NULL;
-            memcpy(out + len, tmp, tl);
-        }
-        len += tl;
-    }
-    if (out)
-        out[len] = 0;
-    return p + 1;
-}
-
-static const char *skip_value(const char *p, int depth)
-{
-    p = skip_ws(p);
-    if (*p == '"')
-        return parse_string(p, NULL, 0);
-    if (*p == '{' || *p == '[') {
-        if (depth > 32)
-            return NULL;
-        int obj = *p == '{';
-        char close = obj ? '}' : ']';
-        p = skip_ws(p + 1);
-        if (*p == close)
-            return p + 1;
-        for (;;) {
-            if (obj) {
-                p = parse_string(skip_ws(p), NULL, 0);
-                if (!p)
-                    return NULL;
-                p = skip_ws(p);
-                if (*p++ != ':')
-                    return NULL;
-            }
-            p = skip_value(p, depth + 1);
-            if (!p)
-                return NULL;
-            p = skip_ws(p);
-            if (*p == ',') {
-                p++;
-                continue;
-            }
-            return *p == close ? p + 1 : NULL;
-        }
-    }
-    const char *s = p;
-    while (*p && strchr("+-0123456789.eEtruefalsn", *p))
-        p++;
-    return p == s ? NULL : p;
-}
-
-/* String value of a top-level key of a JSON object. 0 = found, -1 = missing,
- * not a string, or malformed before the key was reached. */
-static int json_get_string(const char *json, const char *key, char *out, size_t n)
-{
-    const char *p = json;
-    if ((unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF)
-        p += 3;
-    p = skip_ws(p);
-    if (*p != '{')
-        return -1;
-    p = skip_ws(p + 1);
-    if (*p == '}')
-        return -1;
-    for (;;) {
-        char k[256];
-        p = parse_string(skip_ws(p), k, sizeof k);
-        if (!p)
-            return -1;
-        p = skip_ws(p);
-        if (*p++ != ':')
-            return -1;
-        p = skip_ws(p);
-        if (strcmp(k, key) == 0)
-            return (*p == '"' && parse_string(p, out, n)) ? 0 : -1;
-        p = skip_value(p, 0);
-        if (!p)
-            return -1;
-        p = skip_ws(p);
-        if (*p++ != ',')
-            return -1;
-    }
 }
 
 /* ---------------------------------------------------------------- packages */
@@ -627,10 +467,7 @@ static int run_game(const char *id)
         write_last_exit(id, ver, 0, 0, 0, 0, "fork failed");
         return -1;
     }
-    char pidbuf[32];
-    int pl = snprintf(pidbuf, sizeof pidbuf, "%d\n", (int)c.pid);
-    if (write_file_atomic(g_pidfile, pidbuf, (size_t)pl, 0) < 0)
-        log_err("game.pid: %s", strerror(errno));
+    write_pid_file(g_pidfile, c.pid);
     log_info("game %s %s started, pid %d", id, ver ? ver : "?", (int)c.pid);
 
     int home = 0, killed = 0;
@@ -729,6 +566,7 @@ static int run_shell(struct shell_result *res)
     c.pid = spawn(path, cwd, env);
     if (c.pid < 0)
         return -1;
+    write_pid_file(g_shellpid, c.pid);
     int had_pending = exists(pending);
     int killed = 0;
     double term_at = 0;
@@ -754,6 +592,7 @@ static int run_shell(struct shell_result *res)
     }
     res->status = c.status;
     res->ran = mono_now() - c.started;
+    unlink(g_shellpid);
     drain_group(c.pid);
     return g_stop ? -1 : 0;
 }
@@ -767,6 +606,7 @@ int main(void)
     if (fmt_path(g_sock, sizeof g_sock, "%s/status.sock", g_run) < 0 ||
         fmt_path(g_launch, sizeof g_launch, "%s/launch", g_run) < 0 ||
         fmt_path(g_pidfile, sizeof g_pidfile, "%s/game.pid", g_run) < 0 ||
+        fmt_path(g_shellpid, sizeof g_shellpid, "%s/shell.pid", g_run) < 0 ||
         fmt_path(g_home, sizeof g_home, "%s/home", g_run) < 0 ||
         fmt_path(g_lastexit, sizeof g_lastexit, "%s/last-exit", g_run) < 0 ||
         fmt_path(g_sysdir, sizeof g_sysdir, "%s/system", g_data) < 0) {
@@ -790,6 +630,7 @@ int main(void)
     /* Stale files from a previous run. */
     unlink(g_launch);
     unlink(g_pidfile);
+    unlink(g_shellpid);
     unlink(g_home);
 
     vt_setup();

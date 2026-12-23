@@ -6,14 +6,14 @@
 #
 #   --version V        SemVer без «v»: 0.1.0, 0.2.0-rc.1
 #   --shell-dir DIR    результат `dotnet publish` оболочки (Oses.Shell, libraylib.so, assets/fonts, ...); не меняется
-#   --bin-dir DIR      результат `make` в native/: oses-supervisor, oses-statusd (aarch64)
+#   --bin-dir DIR      результат `make` в native/: oses-supervisor, oses-statusd, oses-idle (aarch64)
 #   --raylib-info FILE BUILD-INFO.txt от raylib-build-local.sh
 #   --out DIR          сюда пишутся oses-system-<V>-linux-arm64.tar.gz и manifest.json
 #   --root DIR         корень с system/ и scripts/install-system.sh (по умолчанию — репозиторий этого скрипта)
 # Переменные: OSES_NOTES — текст notes в манифесте (по умолчанию "OSES <V>").
 #
 # Раскладка пакета (docs/stage2-spec.md):
-#   bin/oses-supervisor, bin/oses-statusd   C, aarch64
+#   bin/oses-supervisor, bin/oses-statusd, bin/oses-idle   C, aarch64
 #   shell/Oses.Shell (+ libraylib.so, .NET-часть, если не NativeAOT)
 #   share/fonts/*.ttf, OFL.txt              шрифты оболочки и их лицензия
 #   share/raylib-BUILD-INFO.txt             откуда libraylib.so (raylib 6.0 с заплаткой, zlib-лицензия требует пометки)
@@ -48,7 +48,9 @@ fi
 [[ -n "$ROOT" ]] || ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 [[ -f "$SHELL_DIR/Oses.Shell" && -f "$SHELL_DIR/libraylib.so" ]] || { echo "в $SHELL_DIR нет Oses.Shell или libraylib.so" >&2; exit 1; }
-[[ -f "$BIN_DIR/oses-supervisor" && -f "$BIN_DIR/oses-statusd" ]] || { echo "в $BIN_DIR нет oses-supervisor или oses-statusd" >&2; exit 1; }
+for b in oses-supervisor oses-statusd oses-idle; do
+    [[ -f "$BIN_DIR/$b" ]] || { echo "в $BIN_DIR нет $b" >&2; exit 1; }
+done
 [[ -f "$RAYLIB_INFO" ]] || { echo "нет $RAYLIB_INFO" >&2; exit 1; }
 [[ -d "$ROOT/system" && -f "$ROOT/scripts/install-system.sh" ]] || { echo "в $ROOT нет system/ или scripts/install-system.sh" >&2; exit 1; }
 
@@ -71,7 +73,7 @@ cp "$RAYLIB_INFO" "$STAGE/share/raylib-BUILD-INFO.txt"
 cp -r "$ROOT/system" "$STAGE/system"
 rm -f "$STAGE/system/gamecontrollerdb.txt"
 cp "$ROOT/scripts/install-system.sh" "$STAGE/scripts/"
-install -m 0755 "$BIN_DIR/oses-supervisor" "$BIN_DIR/oses-statusd" "$STAGE/bin/"
+install -m 0755 "$BIN_DIR/oses-supervisor" "$BIN_DIR/oses-statusd" "$BIN_DIR/oses-idle" "$STAGE/bin/"
 printf '%s\n' "$VERSION" > "$STAGE/version"
 
 # Права: всё читаемое, исполняемые — только нужные. Исходные биты случайны (файлы могли прийти с Windows).

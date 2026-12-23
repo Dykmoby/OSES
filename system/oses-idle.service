@@ -1,0 +1,23 @@
+[Unit]
+Description=OSES: screensaver and sleep
+# Works on whatever oses-supervisor runs; harmless without it.
+After=oses-supervisor.service oses-usb-hub-check.service
+Wants=oses-system-apply.service
+After=oses-system-apply.service
+
+[Service]
+User=pi
+Group=pi
+# evdev and the screen; pi is already in both.
+SupplementaryGroups=input video
+ExecStart=/data/system/current/bin/oses-idle
+# /run/oses is shared with oses-supervisor: never remove it on stop.
+RuntimeDirectory=oses
+RuntimeDirectoryPreserve=yes
+# If it dies while a program is stopped, the next start continues that program.
+Restart=always
+RestartSec=1
+MemoryMax=32M
+
+[Install]
+WantedBy=multi-user.target

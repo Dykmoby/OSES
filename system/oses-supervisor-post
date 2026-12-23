@@ -2,8 +2,8 @@
 # ExecStopPost of oses-supervisor.service (runs as root, "+" prefix).
 #
 # 1. Exit code 10 ("restart the system after an OTA update"): systemd restarts
-#    the supervisor by itself (Restart=always); restart oses-statusd too so both
-#    run the new binaries. Both starts first run oses-system-apply.service
+#    the supervisor by itself (Restart=always); restart oses-statusd and oses-idle too
+#    so all run the new binaries. Both starts first run oses-system-apply.service
 #    (Wants=, After=): units, helpers and sudoers of the new current version.
 # 2. The supervisor owns tty1 (Conflicts=getty@tty1.service) so the text console
 #    never shows between the shell and a game. When the unit is really being
@@ -19,6 +19,8 @@ GETTY=${OSES_GETTY:-getty@tty1.service}
 
 if [ "${EXIT_STATUS:-}" = 10 ]; then
     systemctl restart --no-block oses-statusd.service
+    # The new version's oses-idle too (try-: a rolled-back version may not have it).
+    systemctl try-restart --no-block oses-idle.service
 fi
 
 jobs=$(systemctl list-jobs --no-legend --plain "$UNIT" 2>/dev/null | awk '{print $3}')

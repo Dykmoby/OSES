@@ -14,7 +14,7 @@
 #      из пакета: юниты, помощники в /usr/local/sbin, sudoers, modules-load; включает юниты с [Install], убирает то,
 #      чего в новой версии нет (см. docs/stage2-spec.md, «Системные файлы»);
 #   4. если в пакете есть share/gamecontrollerdb.txt, а /data/config/gamecontrollerdb.txt нет — копирует его;
-#   5. с --start перезапускает oses-statusd и oses-supervisor (иначе новая версия заработает после перезагрузки
+#   5. с --start перезапускает oses-statusd, oses-supervisor и oses-idle (иначе новая версия заработает после перезагрузки
 #      или перезапуска служб).
 # Переустановка той же версии заменяет её файлы и не трогает previous/pending.
 set -euo pipefail
@@ -103,6 +103,8 @@ fi
 
 if [[ "$START" == --start ]]; then
     sudo -n systemctl restart oses-statusd.service oses-supervisor.service
+    # Нет в версиях до 0.1.7.
+    sudo -n systemctl try-restart oses-idle.service 2>/dev/null || true
     echo "службы перезапущены"
 fi
 echo "versions: $(ls "$VERS" | tr '\n' ' ')"

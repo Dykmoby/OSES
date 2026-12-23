@@ -54,14 +54,14 @@ REMOTE_BASE="oses-dev/pkg"
 # Что нужно pack-system.sh: оболочка, BUILD-INFO raylib и «корень» с native/, system/, scripts/.
 tar -C "$OUT" -cf - shell-publish | "${SSH[@]}" "tar -C ~/$REMOTE_BASE -xf -"
 "${SSH[@]}" "cat > ~/$REMOTE_BASE/raylib-BUILD-INFO.txt" < "$ROOT/.cache/raylib-6.0-drm-arm64/BUILD-INFO.txt"
-tar -C "$ROOT" -cf - native/Makefile native/common native/statusd native/supervisor native/tests system \
+tar -C "$ROOT" -cf - native/Makefile native/common native/statusd native/supervisor native/idle native/tests system \
     scripts/pack-system.sh scripts/install-system.sh | "${SSH[@]}" "tar -C ~/$REMOTE_BASE/root -xf -"
 
 NOTES_Q=$(printf '%q' "${OSES_NOTES:-OSES $VERSION}")
 "${SSH[@]}" "OSES_NOTES=$NOTES_Q VERSION='$VERSION' BASE=\"\$HOME/$REMOTE_BASE\" bash -s" <<'REMOTE'
 set -euo pipefail
 cd "$BASE/root/native"
-make -s BUILD="$BASE/native-build" >/dev/null
+make -s -j4 BUILD="$BASE/native-build" >/dev/null
 bash "$BASE/root/scripts/pack-system.sh" --version "$VERSION" --root "$BASE/root" --shell-dir "$BASE/shell-publish" \
     --bin-dir "$BASE/native-build" --raylib-info "$BASE/raylib-BUILD-INFO.txt" --out "$BASE/out"
 REMOTE
