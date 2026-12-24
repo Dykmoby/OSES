@@ -93,7 +93,7 @@ shell/Oses.Shell        .NET self-contained linux-arm64 (+ libraylib.so рядо
 share/fonts/            шрифты оболочки и OFL.txt
 share/gamecontrollerdb.txt  раскладка SDL по умолчанию (строка PS3 для 054c:0268, как во встроенной базе SDL 2.32)
 share/raylib-BUILD-INFO.txt откуда libraylib.so (raylib 6.0 с заплаткой EGL)
-system/, scripts/install-system.sh  юниты, помощники, sudoers, modules-load и установщик
+system/, scripts/install-system.sh  юниты, помощники, sudoers, modules-load, sysctl и установщик
 version                 строка версии
 ```
 
@@ -112,6 +112,7 @@ version                 строка версии
 | `system/oses-*` без точки в имени | `/usr/local/sbin/` | 0755 |
 | `system/sudoers.d/oses` | `/etc/sudoers.d/oses` | 0440, только после `visudo` |
 | `system/modules-load.d/oses.conf` | `/etc/modules-load.d/oses.conf` (i2c-dev для датчика заряда) | 0644 |
+| `system/sysctl.d/99-oses-memory.conf` | `/etc/sysctl.d/99-oses-memory.conf` (`vm.min_free_kbytes=4096`: иначе 60–75 МиБ CMA пустуют) | 0644 |
 
 Всё — `root:root`. Остальные имена в `system/` пропускаются (с записью в журнал). Юнит с секцией `[Install]` включается,
 без неё — нет (`oses-rollback.service` запускается через `OnFailure=`). Что прошлая версия ставила, а новой нет,
@@ -146,7 +147,7 @@ version                 строка версии
 (`version`, `status complete|partial|failed`, `file <вид>:<имя>`). Перед первым изменением он переписывается как
 `partial` со старыми и новыми файлами, поэтому прерванный запуск (питание, kill -9) следующий доделывает целиком,
 включая удаление лишнего и `enable`. Когда всё совпадает, скрипт ничего не пишет и не трогает systemd (~0,2 с на
-Zero 2 W). Порядок: sudoers, modules-load, помощники, юниты, последним — сам `oses-system-apply` (только если
+Zero 2 W). Порядок: sudoers, modules-load, sysctl, помощники, юниты, последним — сам `oses-system-apply` (только если
 `sh -n` прошёл); затем выключение и удаление лишнего; затем, если менялись юниты или прошлый запуск не завершился,
 `enable`/`disable` с `--no-reload` и один `daemon-reload` (~4 с на Zero 2 W). Новая версия самого скрипта сразу
 запускается заново (`exec`), чтобы её правила действовали в том же запуске.

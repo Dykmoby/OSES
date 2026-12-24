@@ -85,7 +85,7 @@ for f in "$STAGE/system/"oses-*; do
     case "${f##*/}" in *.*) ;; *) chmod 0755 "$f" ;; esac
 done
 # Скрипты, юниты, sudoers и modules-load не должны нести CRLF.
-for f in "$STAGE/scripts/install-system.sh" "$STAGE/system/"oses-* "$STAGE/system/sudoers.d/"* "$STAGE/system/modules-load.d/"*; do
+for f in "$STAGE/scripts/install-system.sh" "$STAGE/system/"oses-* "$STAGE/system/sudoers.d/"* "$STAGE/system/modules-load.d/"* "$STAGE/system/sysctl.d/"*; do
     if [[ -f "$f" ]]; then sed -i 's/\r$//' "$f"; fi
 done
 readelf -h "$STAGE/bin/oses-supervisor" | grep -q AArch64 || { echo "bin/oses-supervisor не aarch64" >&2; exit 1; }

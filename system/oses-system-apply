@@ -15,6 +15,7 @@
 #   system/oses-*  (no dot)         -> /usr/local/sbin/                0755
 #   system/sudoers.d/oses           -> /etc/sudoers.d/oses             0440
 #   system/modules-load.d/oses.conf -> /etc/modules-load.d/oses.conf   0644
+#   system/sysctl.d/99-oses-memory.conf -> /etc/sysctl.d/99-oses-memory.conf 0644
 # All root:root. Sources must be regular files (no symlinks). Units with an
 # [Install] section are enabled, units without one are not. Files an earlier
 # version installed and this one lacks are disabled (units) and removed.
@@ -55,6 +56,7 @@ UNIT_DIR=$R/etc/systemd/system
 SBIN_DIR=$R/usr/local/sbin
 SUDOERS_DIR=$R/etc/sudoers.d
 MODLOAD_DIR=$R/etc/modules-load.d
+SYSCTL_DIR=$R/etc/sysctl.d
 STATE_DIR=$R/var/lib/oses
 STATE=$STATE_DIR/system-files
 SELF=oses-system-apply
@@ -104,12 +106,12 @@ valid_name() {  # oses-[a-z0-9-]+
 }
 
 # Entries are "<kind>:<name>": unit:oses-x.service, helper:oses-x,
-# sudoers:oses, modload:oses.conf.
+# sudoers:oses, modload:oses.conf, sysctl:99-oses-memory.conf.
 valid_entry() {
     case $1 in
         unit:*.service) _n=${1#unit:}; valid_name "${_n%.service}" ;;
         helper:*) valid_name "${1#helper:}" ;;
-        sudoers:oses | modload:oses.conf) return 0 ;;
+        sudoers:oses | modload:oses.conf | sysctl:99-oses-memory.conf) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -119,6 +121,7 @@ src_of() {
         unit:* | helper:*) echo "$SRC/${1#*:}" ;;
         sudoers:*) echo "$SRC/sudoers.d/oses" ;;
         modload:*) echo "$SRC/modules-load.d/oses.conf" ;;
+        sysctl:*) echo "$SRC/sysctl.d/${1#sysctl:}" ;;
     esac
 }
 
@@ -128,6 +131,7 @@ dst_of() {
         helper:*) echo "$SBIN_DIR/${1#helper:}" ;;
         sudoers:*) echo "$SUDOERS_DIR/oses" ;;
         modload:*) echo "$MODLOAD_DIR/oses.conf" ;;
+        sysctl:*) echo "$SYSCTL_DIR/${1#sysctl:}" ;;
     esac
 }
 
@@ -266,13 +270,14 @@ done
 
 NEW=""    # entries to install
 SKIP=""   # entries present but not installable (not regular files)
-for f in "$SRC"/* "$SRC"/sudoers.d/* "$SRC"/modules-load.d/*; do
+for f in "$SRC"/* "$SRC"/sudoers.d/* "$SRC"/modules-load.d/* "$SRC"/sysctl.d/*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     rel=${f#"$SRC"/}
     case $rel in
-        sudoers.d | modules-load.d) continue ;;
+        sudoers.d | modules-load.d | sysctl.d) continue ;;
         sudoers.d/oses) e=sudoers:oses ;;
         modules-load.d/oses.conf) e=modload:oses.conf ;;
+        sysctl.d/99-oses-memory.conf) e=sysctl:99-oses-memory.conf ;;
         */*) log "ignored system/$rel (not a managed file)"; continue ;;
         *.service) e=unit:$rel ;;
         *) e=helper:$rel ;;
@@ -307,7 +312,7 @@ if [ -f "$STATE" ]; then
 fi
 
 # Leftovers of a run that was cut off.
-rm -f "$UNIT_DIR"/.oses-*.new "$SBIN_DIR"/.oses-*.new "$SUDOERS_DIR/.oses.new" "$MODLOAD_DIR/.oses.conf.new" "$STATE.new"
+rm -f "$UNIT_DIR"/.oses-*.new "$SBIN_DIR"/.oses-*.new "$SUDOERS_DIR/.oses.new" "$MODLOAD_DIR/.oses.conf.new" "$SYSCTL_DIR"/.99-oses-*.new "$STATE.new"
 if [ -f "$SUDOERS_DIR/.oses.old" ]; then
     # Cut off between the rename and the check of the whole configuration.
     if "$VISUDO" -c > /dev/null 2>&1; then
@@ -360,7 +365,7 @@ write_state partial "$ALL" "$REENABLE" || { flush_notes; exit 1; }
 # ---------------------------------------------------------------- install
 
 INSTALLED="" REMOVED=""
-for kind in sudoers modload helper unit; do
+for kind in sudoers modload sysctl helper unit; do
     for e in $CHANGED; do
         [ "${e%%:*}" = "$kind" ] && [ "$e" != "helper:$SELF" ] || continue
         install_one "$e"
@@ -375,6 +380,7 @@ done
 sync "$UNIT_DIR" "$SBIN_DIR" 2> /dev/null
 [ -d "$SUDOERS_DIR" ] && sync "$SUDOERS_DIR"
 [ -d "$MODLOAD_DIR" ] && sync "$MODLOAD_DIR"
+[ -d "$SYSCTL_DIR" ] && sync "$SYSCTL_DIR"
 
 # ---------------------------------------------------------------- systemd
 
@@ -410,7 +416,7 @@ done
 # Unit files changed or removed, or the last run did not finish: enable state
 # from the files on disk, then one daemon-reload for all of it (~4 s on the
 # Zero 2 W; each enable/disable would reload on its own). Only helpers,
-# sudoers or modules-load changed: systemd needs nothing.
+# sudoers, modules-load or sysctl changed: systemd needs nothing.
 UNITS_TOUCHED=0
 [ "$OLD_STATUS" = complete ] || UNITS_TOUCHED=1
 for e in $CHANGED $OBSOLETE $REENABLE; do
@@ -430,6 +436,9 @@ fi
 }
 if has "$INSTALLED" modload:oses.conf; then
     "$SYSTEMCTL" restart --no-block systemd-modules-load.service 2>&1
+fi
+if has "$INSTALLED" sysctl:99-oses-memory.conf; then
+    "$SYSTEMCTL" restart --no-block systemd-sysctl.service 2>&1
 fi
 
 # ---------------------------------------------------------------- done

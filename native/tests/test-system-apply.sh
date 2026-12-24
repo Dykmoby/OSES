@@ -68,6 +68,7 @@ matches() {
     done
     cmp -s "$s/sudoers.d/oses" "$(R /etc/sudoers.d/oses)" && [ "$(mode "$(R /etc/sudoers.d/oses)")" = 440 ] || return 1
     cmp -s "$s/modules-load.d/oses.conf" "$(R /etc/modules-load.d/oses.conf)" || return 1
+    cmp -s "$s/sysctl.d/99-oses-memory.conf" "$(R /etc/sysctl.d/99-oses-memory.conf)" && [ "$(mode "$(R /etc/sysctl.d/99-oses-memory.conf)")" = 644 ] || return 1
 }
 
 t_bootstrap() {
@@ -75,7 +76,7 @@ t_bootstrap() {
     setup; pkg 1.0; use 1.0
     apply
     [ "$RC" = 0 ] && ok "exit 0" || bad "exit $RC"
-    matches 1.0 && ok "units 0644, helpers 0755, sudoers 0440, modules-load installed" || bad "installed files differ"
+    matches 1.0 && ok "units 0644, helpers 0755, sudoers 0440, modules-load, sysctl installed" || bad "installed files differ"
     grep -qx "status complete" <<< "$(state)" && grep -qx "version 1.0" <<< "$(state)" && ok "state: complete, 1.0" || bad "state: $(state)"
     [ "$(sc daemon-reload)" = 1 ] && ok "daemon-reload" || bad "daemon-reload count $(sc daemon-reload)"
     local en; en=$(grep '^enable --no-reload ' "$T/systemctl.log")
@@ -86,6 +87,7 @@ t_bootstrap() {
     grep -Eq 'start|restart' "$T/systemctl.log" && ! grep -q "supervisor\|statusd\|system-apply" <<< "$(grep -E 'start|restart' "$T/systemctl.log")" \
         && ok "new aux units started, core units left alone" || bad "starts: $(grep -E 'start|restart' "$T/systemctl.log")"
     grep -q "restart --no-block systemd-modules-load.service" "$T/systemctl.log" && ok "modules-load applied" || bad "no modules-load restart"
+    grep -q "restart --no-block systemd-sysctl.service" "$T/systemctl.log" && ok "sysctl applied" || bad "no sysctl restart"
     local before; before=$(stat -c %Y.%i "$(R /var/lib/oses/system-files)")
     sleep 1.1
     apply
