@@ -18,6 +18,7 @@ try {
         "down,confirm,wait:200,shot:09-datetime.png,back,wait:100,down,right,right,wait:100,shot:10-volume.png," +
         "down,confirm,wait:200,shot:32-palette.png,down,right,wait:100,shot:33-palette-grape.png,back,wait:100," +
         "down,confirm,wait:200,shot:34-screensaver.png,back,wait:100,down,confirm,wait:200,shot:35-gamepad.png,back,wait:100," +
+        "down,confirm,wait:200,shot:36-saves-games.png,confirm,wait:300,shot:37-saves.png,back,back,wait:100," +
         "down,confirm,wait:300,shot:11-updates-checking.png,idle,wait:100,shot:12-updates.png," +
         "confirm,wait:200,shot:13-update-confirm.png,confirm,wait:1600,shot:14-update-progress.png,back,wait:300,shot:15-update-cancelled.png," +
         "back,wait:3000,down,confirm,wait:200,shot:16-about.png,back,down,confirm,wait:200,shot:17-poweroff.png,back,back,wait:300,shot:18-main-badges.png")

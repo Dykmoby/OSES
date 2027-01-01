@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 namespace Oses.Update;
 
 /// <summary><c>game.json</c>.</summary>
-public sealed record GameManifest(string Id, string Name, string Version, string Exec, string? Icon, string? UpdateUrl);
+/// <param name="Backup">What to copy from the save folder, see <see cref="SaveBackups"/>; null: everything but logs.</param>
+public sealed record GameManifest(string Id, string Name, string Version, string Exec, string? Icon, string? UpdateUrl,
+    string[]? Backup = null);
 
 /// <summary>A system or a game as installed under <c>/data</c>.</summary>
 /// <param name="Root"><c>/data/system</c> or <c>/data/games/&lt;id&gt;</c>.</param>

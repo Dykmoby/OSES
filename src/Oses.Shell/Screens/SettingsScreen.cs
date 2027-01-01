@@ -8,7 +8,7 @@ namespace Oses.Shell.Screens;
 
 internal sealed class SettingsScreen : Screen
 {
-    private enum Item { Wifi, TimeZone, DateTime, Volume, Palette, Screensaver, Gamepad, Updates, About, PowerOff }
+    private enum Item { Wifi, TimeZone, DateTime, Volume, Palette, Screensaver, Gamepad, Saves, Updates, About, PowerOff }
     private static readonly Item[] Items = Enum.GetValues<Item>();
 
     private readonly MainScreen _main;
@@ -77,6 +77,7 @@ internal sealed class SettingsScreen : Screen
             case Item.Palette: App.Push(new PaletteScreen()); break;
             case Item.Screensaver: App.Push(new ScreensaverScreen()); break;
             case Item.Gamepad: App.Push(new GamepadScreen()); break;
+            case Item.Saves: App.Push(BackupGamesScreen.Open()); break;
             case Item.Updates: App.Push(new UpdatesScreen(_main)); break;
             case Item.About: App.Push(new AboutScreen()); break;
             case Item.PowerOff:
@@ -148,7 +149,8 @@ internal sealed class SettingsScreen : Screen
         {
             Item.Wifi => (S.Wifi, Icon.Wifi), Item.TimeZone => (S.TimeZone, Icon.Zone), Item.DateTime => (S.DateTime, Icon.Clock),
             Item.Volume => (S.Volume, Icon.Volume), Item.Palette => (S.Palette, Icon.Palette), Item.Screensaver => (S.Screensaver, Icon.Saver),
-            Item.Gamepad => (S.Gamepad, Icon.Pad), Item.Updates => (S.Updates, Icon.Update), Item.About => (S.About, Icon.About),
+            Item.Gamepad => (S.Gamepad, Icon.Pad), Item.Saves => (S.Saves, Icon.Saves),
+            Item.Updates => (S.Updates, Icon.Update), Item.About => (S.About, Icon.About),
             _ => (S.PowerOff, Icon.Power),
         };
         Rectangle r = _list.RowRect(i);

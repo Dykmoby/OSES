@@ -49,6 +49,7 @@ internal sealed class App : IDisposable
     public readonly SystemCommands Sys;
     public readonly StatusService Status;
     public readonly UpdateState Updates;
+    public readonly BackupService Backups = new();
     public readonly bool FakeUpdates;
 
     public App(ShellOptions options)

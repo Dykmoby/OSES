@@ -16,6 +16,29 @@ internal static partial class Native
     [LibraryImport("libc", EntryPoint = "rename", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int rename(string oldPath, string newPath);
 
+    [LibraryImport("libc", EntryPoint = "renameat2", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int renameat2(int oldDir, string oldPath, int newDir, string newPath, uint flags);
+
+    /// <summary>Atomically swaps two paths that both exist. Windows (development/tests only): three renames.</summary>
+    public static void Exchange(string a, string b)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            string temp = a + ".swap";
+            Directory.Move(a, temp);
+            Directory.Move(b, a);
+            Directory.Move(temp, b);
+            return;
+        }
+        const int AT_FDCWD = -100;
+        const uint RENAME_EXCHANGE = 2;
+        if (renameat2(AT_FDCWD, Path.GetFullPath(a), AT_FDCWD, Path.GetFullPath(b), RENAME_EXCHANGE) != 0)
+        {
+            int errno = Marshal.GetLastPInvokeError();
+            throw new IOException($"renameat2('{a}', '{b}') failed, errno {errno}: {Marshal.GetPInvokeErrorMessage(errno)}", errno);
+        }
+    }
+
     /// <summary>fsync of a directory (makes a rename/create inside it durable). Best effort; Linux/Unix only.</summary>
     public static void FsyncDirectory(string path)
     {

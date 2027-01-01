@@ -8,7 +8,7 @@ internal enum Icon
 {
     Wifi, Zone, Clock, Volume, Saver, Palette, Pad, Update, About, Power,
     WifiDot, Wifi1, Wifi2, Wifi3, WifiOff, Lock, Check, Chevron, ArrowUp, ArrowRight, Shift, Backspace,
-    PsCross, PsCircle, PsTriangle, PsSquare,
+    PsCross, PsCircle, PsTriangle, PsSquare, Saves,
 }
 
 /// <summary>White shapes from the embedded atlas.png, tinted when drawn. Always at 1:1 on whole pixels.</summary>

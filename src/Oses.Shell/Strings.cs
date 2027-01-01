@@ -63,6 +63,27 @@ internal static class S
     public const string Screensaver = "Заставка";
     public const string Palette = "Цвет меню";
 
+    public const string Saves = "Сохранения";
+
+    // ── Сохранения ──
+    public static string SavesIntro(string game) => $"{game}. Копия делается сама после каждой игры.";
+    public const string SavesNone = "Копий пока нет. Первая появится, когда в игре будет что сохранить.";
+    public const string SavesCurrent = "как сейчас";
+    public const string SavesRestore = "Вернуть";
+    public const string SavesCopyNow = "Сделать копию";
+    public static string SavesRestoreTitle(string date) => $"Вернуть сохранения за {date}?";
+    public const string SavesRestoreText =
+        "Всё, что сыграно позже, из игры пропадёт. Нынешние сохранения останутся в этом списке, к ним можно будет вернуться.";
+    public const string SavesCopying = "Копирование…";
+    public const string SavesRestoring = "Возвращаю сохранения…";
+    public const string SavesCopied = "Копия сделана.";
+    public const string SavesNothingNew = "Новая копия не нужна: сохранения не менялись.";
+    public const string SavesNothing = "Копировать нечего: в игре ещё нет сохранений.";
+    public const string SavesAlreadyCurrent = "Эти сохранения и так сейчас в игре.";
+    public static string SavesRestored(string date) => $"Вернул сохранения за {date}.";
+    public static string SavesFailed(string error) => $"Не получилось: {error}.";
+    public static string SavesAutoFailed(string error) => $"Копия сохранений не сделана: {error}.";
+
     // ── Цвет меню ──
     public static string PaletteName(string id) => id switch
     {

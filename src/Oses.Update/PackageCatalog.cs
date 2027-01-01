@@ -129,7 +129,7 @@ public static partial class PackageCatalog
         return null;
     }
 
-    private static bool IsSafeRelative(string path) =>
+    internal static bool IsSafeRelative(string path) =>
         !Path.IsPathRooted(path) && !path.StartsWith('/') && !path.StartsWith('\\') &&
         !path.Split('/', '\\').Contains("..");
 

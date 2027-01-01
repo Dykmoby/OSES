@@ -46,6 +46,7 @@ const icons = [
   [26, 2.4, '<circle cx="12" cy="12" r="5.4"/>'],                                                              // Circle
   [26, 2.4, p('M12 5.600L17.9 15.600H6.100z')],                                                              // Triangle
   [26, 2.4, '<rect x="7" y="7" width="10" height="10" rx=".5"/>'],                                             // Square
+  [30, 2.2, p('M4 4h12.500L20 7.500V20H4zM8 4v5h7V4M7.500 20v-6.500h9V20')],                                 // Saves
 ];
 const slots = [[-23, 13], [-13, 21], [-3, 24], [7, 21], [17, 13]]
   .map(([y, hw]) => `<rect x="${-hw}" y="${y}" width="${2 * hw}" height="5" rx="2.5"/>`).join('');

@@ -40,6 +40,17 @@ public static class AtomicFile
     /// <summary>Atomic rename (rename(2) on Linux): replaces the destination file, symlink or empty directory.</summary>
     public static void Rename(string from, string to) => Native.Rename(from, to);
 
+    /// <summary>
+    /// Swaps two directories on the same file system in one step (renameat2 with RENAME_EXCHANGE on Linux), then
+    /// fsyncs their parents.
+    /// </summary>
+    public static void ExchangeDirectories(string a, string b)
+    {
+        Native.Exchange(a, b);
+        Native.FsyncDirectory(Path.GetDirectoryName(Path.GetFullPath(a))!);
+        Native.FsyncDirectory(Path.GetDirectoryName(Path.GetFullPath(b))!);
+    }
+
     /// <summary>fsync of a directory so that renames/creations in it survive a power loss. No-op on Windows.</summary>
     public static void FsyncDirectory(string path) => Native.FsyncDirectory(path);
 

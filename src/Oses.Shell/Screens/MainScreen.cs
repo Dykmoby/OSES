@@ -53,6 +53,7 @@ internal sealed class MainScreen : Screen
             if (last.Seconds is double sec) text += " " + S.GameFailedAfter(sec);
             App.Push(Dialog.Message(S.GameFailedTitle, text));
         }
+        _ = CopySavesAsync();
         // Once per boot (cache lives in tmpfs): look for updates in the background a few seconds after start.
         if (App.Updates.CacheAge is null || App.Updates.CacheAge > TimeSpan.FromHours(6))
             _autoCheckAt = App.Now + 4;
@@ -90,7 +91,7 @@ internal sealed class MainScreen : Screen
                     break;
                 case Act.L1: Select(0); break;
                 case Act.R1: Select(_games.Count - 1); break;
-                case Act.Confirm: if (_games.Count > 0) Launch(_games[_selected]); return;
+                case Act.Confirm: if (_games.Count > 0) _ = LaunchAsync(_games[_selected]); return;
                 case Act.Triangle: App.Push(new UpdatesScreen(this)); return;
                 case Act.Menu: App.Push(new SettingsScreen(this)); return;
             }
@@ -106,7 +107,7 @@ internal sealed class MainScreen : Screen
         if (input.Tap is { Y: > 40 and < Theme.BodyHeight } tap && _games.Count > 0)
         {
             float dx = tap.X - Theme.Width / 2f;
-            if (MathF.Abs(dx) <= Cartridge.SelectedWidth / 2) Launch(_games[_selected]);
+            if (MathF.Abs(dx) <= Cartridge.SelectedWidth / 2) _ = LaunchAsync(_games[_selected]);
             else if (tap.Y is > NeighbourY and < FrontY) Select(_selected + MathF.Sign(dx));
         }
     }
@@ -137,18 +138,28 @@ internal sealed class MainScreen : Screen
         }
     }
 
-    private void Launch(InstalledPackage game)
+    private async Task CopySavesAsync()
     {
+        if (await App.Backups.CopyChangedAsync(_games, App.Status.Current.Time) is { } error)
+            App.Toast(S.SavesAutoFailed(error), 6);
+    }
+
+    private async Task LaunchAsync(InstalledPackage game)
+    {
+        _launching = true;
+        App.Invalidate();
+        // The game must not write its saves while they are being copied. Usually the copy is long done.
+        await Task.WhenAny(App.Backups.Idle, Task.Delay(TimeSpan.FromSeconds(10)));
         try
         {
             RunFiles.WriteLaunch(game.Id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            _launching = false;
             App.Push(Dialog.Message(S.Error, S.LaunchFailed(ex.Message)));
             return;
         }
-        _launching = true;
         App.Exit(App.ExitNormal);
     }
 
