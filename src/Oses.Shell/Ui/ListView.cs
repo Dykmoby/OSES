@@ -59,7 +59,11 @@ internal sealed class ListView
                 case Act.Confirm: activated = Selected; break;
             }
         }
-        if (Selected != before) EnsureVisible();
+        if (Selected != before)
+        {
+            EnsureVisible();
+            Sounds.Play(Sfx.Move);
+        }
 
         if (input.DragY != 0 && (Raylib.CheckCollisionPointRec(input.PointerStart, Area) || !input.PointerDown))
             Scroll = Math.Clamp(Scroll - input.DragY, 0, MaxScroll);

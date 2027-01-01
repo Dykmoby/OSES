@@ -90,7 +90,7 @@ internal sealed class BackupsScreen : Screen
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            App.Push(Dialog.Message(S.Error, ex.Message));
+            App.Push(Dialog.Failure(ex.Message));
         }
         _list.Count = _copies.Count;
         _list.EnsureVisible();
@@ -106,7 +106,7 @@ internal sealed class BackupsScreen : Screen
         if (activated < 0) return;
 
         SaveBackup copy = _copies[activated];
-        if (copy.Fingerprint == _current) App.Toast(S.SavesAlreadyCurrent);
+        if (copy.Fingerprint == _current) App.Toast(S.SavesAlreadyCurrent, sound: Sfx.Confirm);
         else App.Push(Dialog.Confirm(S.SavesRestoreTitle(Date(copy)), S.SavesRestoreText, S.SavesRestore, () => _ = RestoreAsync(copy), danger: true));
     }
 
@@ -137,7 +137,7 @@ internal sealed class BackupsScreen : Screen
         App.Pop(busy);
         await LoadAsync();
         if (done != null) App.Toast(done);
-        else App.Push(Dialog.Message(S.Error, S.SavesFailed(error!)));
+        else App.Push(Dialog.Failure(S.SavesFailed(error!)));
     }
 
     private string Date(SaveBackup copy) => FormatDate(copy.Time, App.Status.Current.Time);

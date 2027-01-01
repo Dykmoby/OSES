@@ -15,8 +15,8 @@ internal sealed class MainScreen : Screen
     /// <summary>Upper edge of the body's front, which hides the lower part of the cartridges.</summary>
     private const int FrontY = 326;
     private const float SelectedY = 54, NeighbourY = 150, Spacing = 252;
-    /// <summary>How far the cartridge goes down when its game starts.</summary>
-    private const float InsertDepth = 74;
+    /// <summary>A game waits this long for the copy of its saves.</summary>
+    private const double CopyWait = 10;
     private const double SlideTime = 0.18;
 
     private IReadOnlyList<InstalledPackage> _games = [];
@@ -24,7 +24,9 @@ internal sealed class MainScreen : Screen
     private int _selected;
     private float _slideFrom;
     private double _slideStart = double.NegativeInfinity;
-    private bool _launching;
+    private LaunchAnimation? _launch;
+    private double _launchedAt;
+    private bool _exiting;
     private int _updatesRevision = -1;
     private Task? _autoCheck;
     private double _autoCheckAt = -1;
@@ -36,7 +38,9 @@ internal sealed class MainScreen : Screen
             ? [new(Glyph.Cross, S.Play, Act.Confirm), new(Glyph.Triangle, S.Updates, Act.Triangle), new(Glyph.Start, S.Settings, Act.Menu)]
             : [new(Glyph.Triangle, S.Updates, Act.Triangle), new(Glyph.Start, S.Settings, Act.Menu)];
 
-    public override bool Animating => _launching;
+    public override bool Animating => _launch != null;
+    public override Sfx OpenSound => Sfx.None;
+    public override (float Drop, float Darkness) Leaving => _launch is { } l ? (l.Drop, l.Darkness) : default;
 
     private bool _started;
 
@@ -51,7 +55,7 @@ internal sealed class MainScreen : Screen
                 ? S.GameFailedSignal(name, sig, SignalName(sig))
                 : S.GameFailedCode(name, last.Code ?? -1);
             if (last.Seconds is double sec) text += " " + S.GameFailedAfter(sec);
-            App.Push(Dialog.Message(S.GameFailedTitle, text));
+            App.Push(Dialog.Failure(text, S.GameFailedTitle));
         }
         _ = CopySavesAsync();
         // Once per boot (cache lives in tmpfs): look for updates in the background a few seconds after start.
@@ -72,7 +76,7 @@ internal sealed class MainScreen : Screen
     public override void Update(InputFrame input)
     {
         if (!_started) Start();
-        if (_launching) return;
+        if (_launch != null) { UpdateLaunch(_launch); return; }
 
         if (App.Updates.Revision != _updatesRevision) { _updatesRevision = App.Updates.Revision; App.Invalidate(); }
         if (_autoCheckAt >= 0 && App.Now >= _autoCheckAt && App.Status.Online)
@@ -91,7 +95,7 @@ internal sealed class MainScreen : Screen
                     break;
                 case Act.L1: Select(0); break;
                 case Act.R1: Select(_games.Count - 1); break;
-                case Act.Confirm: if (_games.Count > 0) _ = LaunchAsync(_games[_selected]); return;
+                case Act.Confirm: if (_games.Count > 0) Launch(); return;
                 case Act.Triangle: App.Push(new UpdatesScreen(this)); return;
                 case Act.Menu: App.Push(new SettingsScreen(this)); return;
             }
@@ -107,7 +111,7 @@ internal sealed class MainScreen : Screen
         if (input.Tap is { Y: > 40 and < Theme.BodyHeight } tap && _games.Count > 0)
         {
             float dx = tap.X - Theme.Width / 2f;
-            if (MathF.Abs(dx) <= Cartridge.SelectedWidth / 2) _ = LaunchAsync(_games[_selected]);
+            if (MathF.Abs(dx) <= Cartridge.SelectedWidth / 2) Launch();
             else if (tap.Y is > NeighbourY and < FrontY) Select(_selected + MathF.Sign(dx));
         }
     }
@@ -121,6 +125,7 @@ internal sealed class MainScreen : Screen
         _slideFrom = Position;
         _slideStart = App.Now;
         _selected = i;
+        Sounds.Play(Sfx.Slide);
         App.Invalidate();
     }
 
@@ -141,25 +146,35 @@ internal sealed class MainScreen : Screen
     private async Task CopySavesAsync()
     {
         if (await App.Backups.CopyChangedAsync(_games, App.Status.Current.Time) is { } error)
-            App.Toast(S.SavesAutoFailed(error), 6);
+            App.Toast(S.SavesAutoFailed(error), 6, Sfx.Error);
     }
 
-    private async Task LaunchAsync(InstalledPackage game)
+    private void Launch()
     {
-        _launching = true;
+        _launch = new LaunchAnimation(FrontY);
+        _launchedAt = App.Now;
+        Sounds.Play(Sfx.Insert);
+        App.Invalidate();
+    }
+
+    private void UpdateLaunch(LaunchAnimation launch)
+    {
+        if (_exiting) return;
         App.Invalidate();
         // The game must not write its saves while they are being copied. Usually the copy is long done.
-        await Task.WhenAny(App.Backups.Idle, Task.Delay(TimeSpan.FromSeconds(10)));
+        launch.Advance(App.Now, mayLeave: App.Backups.Idle.IsCompleted || App.Now - _launchedAt > CopyWait);
+        if (!launch.Finished) return;
         try
         {
-            RunFiles.WriteLaunch(game.Id);
+            RunFiles.WriteLaunch(_games[_selected].Id);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _launching = false;
-            App.Push(Dialog.Message(S.Error, S.LaunchFailed(ex.Message)));
+            _launch = null;
+            App.Push(Dialog.Failure(S.LaunchFailed(ex.Message)));
             return;
         }
+        _exiting = true;
         App.Exit(App.ExitNormal);
     }
 
@@ -204,9 +219,18 @@ internal sealed class MainScreen : Screen
             InstalledPackage g = _games[i];
             float d = i - position;
             float focus = MathF.Max(0, 1 - MathF.Abs(d));
-            float y = NeighbourY + (SelectedY - NeighbourY) * focus + (_launching && i == _selected ? InsertDepth : 0);
+            float y = NeighbourY + (SelectedY - NeighbourY) * focus;
             string? available = App.Updates.AvailableVersion(g);
-            Cartridge.Draw(Theme.Width / 2f + d * Spacing, y, FrontY, focus, g.Id, g.Name, IconOf(g), available ?? g.CurrentVersion ?? "", available != null);
+            void DrawCartridge(float bottom) =>
+                Cartridge.Draw(Theme.Width / 2f + d * Spacing, y, bottom, focus, g.Id, g.Name, IconOf(g), available ?? g.CurrentVersion ?? "", available != null);
+
+            if (_launch != null && i == _selected)
+            {
+                _launch.Draw(DrawCartridge, y);
+                continue;
+            }
+            if (_launch != null) y += (FrontY - NeighbourY) * _launch.NeighboursDown;
+            if (y < FrontY) DrawCartridge(FrontY);
         }
 
         // The front of the body.
@@ -216,7 +240,7 @@ internal sealed class MainScreen : Screen
         Icons.Speaker(66, 384, p.SpeakerSlot);
         Icons.Speaker(Theme.Width - 66, 384, p.SpeakerSlot);
 
-        string title = _launching ? S.Launching : _games.Count == 0 ? S.NoGamesTitle : _games[_selected].Name;
+        string title = _launch != null ? S.Launching : _games.Count == 0 ? S.NoGamesTitle : _games[_selected].Name;
         var titleRect = new Rectangle(112, 352, Theme.Width - 224, 60);
         Ui.Draw.TextCentered(Ui.Draw.Width(Fonts.Name, title) <= titleRect.Width ? Fonts.Name : Fonts.Title, title, titleRect, p.OnBody);
         if (_games.Count == 0)

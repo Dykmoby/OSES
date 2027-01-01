@@ -101,6 +101,8 @@ internal static class Cartridge
 {
     public const float SelectedWidth = 232, NeighbourWidth = 192;
     private const float ShoulderY = 40, LabelX = 18, LabelY = 46, StripHeight = 34;
+    /// <summary>A cartridge reaches this far below the given bottom line.</summary>
+    public const float BelowBottom = 12;
 
     /// <param name="cx">Centre of the cartridge.</param>
     /// <param name="bottom">Everything below this line is hidden by the console's body.</param>
@@ -119,7 +121,7 @@ internal static class Cartridge
         Color dark = Lit(Palette.Scale(Theme.Palette.Plastic, 0.6f));
         float x = MathF.Round(cx - w / 2);
         y = MathF.Round(y);
-        float h = bottom - y + 12;
+        float h = bottom - y + BelowBottom;
 
         // Shoulders, then the narrower top with cut corners.
         Ui.Draw.Panel(new Rectangle(x, y + ShoulderY, w, h - ShoulderY), 6, edge);

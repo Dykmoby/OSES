@@ -111,7 +111,7 @@ bin/oses-idle           C, aarch64: заставка и сон
 shell/Oses.Shell        .NET self-contained linux-arm64 (+ libraylib.so рядом)
 share/fonts/            шрифты оболочки и OFL.txt
 share/gamecontrollerdb.txt  раскладка SDL по умолчанию (строка PS3 для 054c:0268, как во встроенной базе SDL 2.32)
-share/raylib-BUILD-INFO.txt откуда libraylib.so (raylib 6.0 с заплаткой EGL)
+share/raylib-BUILD-INFO.txt откуда libraylib.so (raylib 6.0 с заплатками EGL и ALSA)
 system/, scripts/install-system.sh  юниты, помощники, sudoers, modules-load, sysctl и установщик
 version                 строка версии
 ```

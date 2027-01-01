@@ -43,7 +43,7 @@ internal sealed class GamepadScreen : Screen
     private void Apply(GamepadRemap remap, string done)
     {
         string? error = GamepadConfig.Save(remap);
-        App.Toast(error == null ? done : S.GamepadSaveFailed(error));
+        App.Toast(error == null ? done : S.GamepadSaveFailed(error), sound: error == null ? Sfx.Done : Sfx.Error);
         App.Invalidate();
     }
 

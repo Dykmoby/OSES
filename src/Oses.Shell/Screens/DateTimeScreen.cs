@@ -32,8 +32,8 @@ internal sealed class DateTimeScreen : Screen
         {
             switch (a)
             {
-                case Act.Left: _field = Math.Max(0, _field - 1); break;
-                case Act.Right: _field = Math.Min(4, _field + 1); break;
+                case Act.Left: Select(Math.Max(0, _field - 1)); break;
+                case Act.Right: Select(Math.Min(4, _field + 1)); break;
                 case Act.Up: Change(_field, +1); break;
                 case Act.Down: Change(_field, -1); break;
                 case Act.Confirm: _ = ApplyAsync(); return;
@@ -44,16 +44,24 @@ internal sealed class DateTimeScreen : Screen
         {
             for (int i = 0; i < 5; i++)
             {
-                if (Raylib.CheckCollisionPointRec(tap, _upRects[i])) { _field = i; Change(i, +1); }
-                else if (Raylib.CheckCollisionPointRec(tap, _downRects[i])) { _field = i; Change(i, -1); }
-                else if (Raylib.CheckCollisionPointRec(tap, _fieldRects[i])) _field = i;
+                if (Raylib.CheckCollisionPointRec(tap, _upRects[i])) { Select(i); Change(i, +1); }
+                else if (Raylib.CheckCollisionPointRec(tap, _downRects[i])) { Select(i); Change(i, -1); }
+                else if (Raylib.CheckCollisionPointRec(tap, _fieldRects[i])) Select(i);
             }
             if (Raylib.CheckCollisionPointRec(tap, _applyRect)) _ = ApplyAsync();
         }
     }
 
+    private void Select(int field)
+    {
+        if (field == _field) return;
+        _field = field;
+        Sounds.Play(Sfx.Move);
+    }
+
     private void Change(int field, int d)
     {
+        Sounds.Play(Sfx.Move);
         static int Wrap(int v, int min, int max) => v < min ? max : v > max ? min : v;
         switch (field)
         {
@@ -74,7 +82,7 @@ internal sealed class DateTimeScreen : Screen
         App.Pop(busy);
         if (!r.Ok)
         {
-            App.Push(Dialog.Message(S.Error, S.DtSetFailed(r.Error!)));
+            App.Push(Dialog.Failure(S.DtSetFailed(r.Error!)));
             return;
         }
         App.Status.Refresh();

@@ -98,7 +98,7 @@ internal sealed class UpdatesScreen : Screen
         int activated = _list.Update(input, out bool changed);
         if (changed) App.Invalidate();
         if (input.Has(Act.Back)) { Close(); return; }
-        if (input.Has(Act.Triangle)) { _ = CheckAllAsync(); return; }
+        if (input.Has(Act.Triangle)) { Sounds.Play(Sfx.Confirm); _ = CheckAllAsync(); return; }
         if (activated >= 0 && SelectedAvailable() is { } check)
         {
             string name = check.Package.IsSystem ? S.UpdSystemName : check.Package.Name;
@@ -202,6 +202,7 @@ internal sealed class UpdateProgressScreen : Screen
             if (_check.Package.IsSystem)
             {
                 _systemDone = true;
+                Sounds.Play(Sfx.Done);
                 App.Invalidate();
                 await Task.Delay(1500);
                 App.Exit(App.ExitRestartSystem);
@@ -215,13 +216,13 @@ internal sealed class UpdateProgressScreen : Screen
         {
             _finished = true;
             Close();
-            App.Toast(S.UpdCancelled);
+            App.Toast(S.UpdCancelled, sound: Sfx.Back);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _finished = true;
             Close();
-            App.Push(Dialog.Message(S.Error, S.UpdFailed(ex.Message)));
+            App.Push(Dialog.Failure(S.UpdFailed(ex.Message)));
         }
     }
 

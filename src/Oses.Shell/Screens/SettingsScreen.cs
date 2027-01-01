@@ -103,8 +103,9 @@ internal sealed class SettingsScreen : Screen
             {
                 int target = _volumeTarget;
                 CommandResult r = await App.Sys.SetVolumeAsync(_volume.Control, target);
-                if (!r.Ok) { App.Toast(r.Error!); break; }
+                if (!r.Ok) { App.Toast(r.Error!, sound: Sfx.Error); break; }
                 _volume = _volume with { Percent = target };
+                Sounds.Play(Sfx.Move); // at the new volume
             }
         }
         finally
@@ -130,7 +131,7 @@ internal sealed class SettingsScreen : Screen
             return;
         }
         App.Pop(busy);
-        App.Push(Dialog.Message(S.Error, S.PowerOffFailed(r.Error!)));
+        App.Push(Dialog.Failure(S.PowerOffFailed(r.Error!)));
     }
 
     public override void Draw()

@@ -24,6 +24,13 @@ internal abstract class Screen
 
     public virtual IReadOnlyList<Hint> Hints => [];
 
+    /// <summary>The picture leaves before the shell exits: how far it has gone down (px) and how dark it is (0–1).</summary>
+    public virtual (float Drop, float Darkness) Leaving => default;
+
+    /// <summary>Heard when the screen opens and when it closes.</summary>
+    public virtual Sfx OpenSound => Sfx.Confirm;
+    public virtual Sfx CloseSound => Sfx.Back;
+
     /// <summary>Called every tick while the screen is on top. Call <see cref="App.Invalidate"/> when the picture changes.</summary>
     public abstract void Update(InputFrame input);
 

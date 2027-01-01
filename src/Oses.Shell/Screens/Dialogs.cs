@@ -12,6 +12,7 @@ internal class Dialog : Screen
     private readonly string[] _buttons;
     private readonly Action<int>? _onResult;
     private readonly bool _danger;
+    private bool _error;
     private int _selected;
     private Rectangle[] _buttonRects = [];
 
@@ -29,11 +30,15 @@ internal class Dialog : Screen
     public static Dialog Message(string title, string text, Action? onClose = null) =>
         new(title, text, [S.Ok], _ => onClose?.Invoke());
 
+    /// <summary>A message that something went wrong: the same, but heard as an error.</summary>
+    public static Dialog Failure(string text, string title = S.Error) => new(title, text, [S.Ok], null) { _error = true };
+
     public static Dialog Confirm(string title, string text, string confirmLabel, Action onConfirm, bool danger = false) =>
         // Safe default: the cancel button is selected first for dangerous actions.
         new(title, text, [S.Cancel, confirmLabel], i => { if (i == 1) onConfirm(); }, danger, danger ? 0 : 1);
 
     public override bool IsOverlay => true;
+    public override Sfx OpenSound => _error ? Sfx.Error : Sfx.Confirm;
 
     public override IReadOnlyList<Hint> Hints =>
         _buttons.Length > 1 ? [new(Glyph.Cross, S.Select, Act.Confirm), new(Glyph.Circle, S.Cancel, Act.Back)]
@@ -45,8 +50,8 @@ internal class Dialog : Screen
         {
             switch (a)
             {
-                case Act.Left: _selected = Math.Max(0, _selected - 1); break;
-                case Act.Right: _selected = Math.Min(_buttons.Length - 1, _selected + 1); break;
+                case Act.Left: Select(_selected - 1); break;
+                case Act.Right: Select(_selected + 1); break;
                 case Act.Confirm: Finish(_selected); return;
                 case Act.Back: Finish(_buttons.Length == 1 ? 0 : -1); return;
             }
@@ -56,9 +61,18 @@ internal class Dialog : Screen
                 if (Raylib.CheckCollisionPointRec(tap, _buttonRects[i])) { Finish(i); return; }
     }
 
+    private void Select(int i)
+    {
+        i = Math.Clamp(i, 0, _buttons.Length - 1);
+        if (i == _selected) return;
+        _selected = i;
+        Sounds.Play(Sfx.Move);
+    }
+
     private void Finish(int result)
     {
         Close();
+        if (result > 0) Sounds.Play(Sfx.Confirm); // the first button only closes the dialog
         _onResult?.Invoke(result);
     }
 
@@ -106,6 +120,7 @@ internal sealed class BusyOverlay : Screen
     public BusyOverlay(string text) => _text = text;
     public override bool IsOverlay => true;
     public override bool Animating => true;
+    public override Sfx CloseSound => Sfx.None;
     public override IReadOnlyList<Hint> Hints => [];
     public override void Update(InputFrame input) { }
 

@@ -122,7 +122,13 @@ internal sealed class WifiScreen : Screen
         int activated = _list.Update(input, out bool changed);
         if (changed) App.Invalidate();
         if (input.Has(Act.Back)) { Close(); return; }
-        if (input.Has(Act.Triangle)) { if (!_scanning) _ = ScanAsync(); return; }
+        if (input.Has(Act.Triangle))
+        {
+            if (_scanning) return;
+            Sounds.Play(Sfx.Confirm);
+            _ = ScanAsync();
+            return;
+        }
         if (input.Has(Act.Square) && Selected is { SavedUuid: not null } saved) { AskForget(saved); return; }
         if (activated >= 0 && activated < _networks.Count) Activate(_networks[activated]);
     }
@@ -144,7 +150,7 @@ internal sealed class WifiScreen : Screen
         {
             if (password.Length < 8)
             {
-                App.Push(Dialog.Message(S.Error, S.WifiPasswordTooShort));
+                App.Push(Dialog.Failure(S.WifiPasswordTooShort));
                 return;
             }
             _ = RunConnectAsync(n.Ssid, () => App.Sys.ConnectWifiAsync(n.Ssid, password, n.Device));
@@ -160,7 +166,7 @@ internal sealed class WifiScreen : Screen
         App.Pop(busy);
         App.Status.Refresh();
         if (r.Ok) App.Toast(S.WifiConnectedTo(ssid));
-        else App.Push(Dialog.Message(S.Error, S.WifiConnectFailed(r.Error!)));
+        else App.Push(Dialog.Failure(S.WifiConnectFailed(r.Error!)));
         await ScanAsync(air: false);
     }
 
@@ -175,7 +181,7 @@ internal sealed class WifiScreen : Screen
         App.Pop(busy);
         App.Status.Refresh();
         if (r.Ok) _found[n.Ssid] = n with { SavedUuid = null };
-        else App.Push(Dialog.Message(S.Error, r.Error!));
+        else App.Push(Dialog.Failure(r.Error!));
         await ScanAsync(air: false);
     }
 

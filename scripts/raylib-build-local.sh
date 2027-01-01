@@ -80,6 +80,35 @@ grep -qF "$PATCH_FROM" platforms/rcore_drm.c || { echo "заплатка egl: с
 sed -i "s/eglChooseConfig(platform.device, NULL, NULL, 0, &numConfigs)/eglGetConfigs(platform.device, NULL, 0, \&numConfigs)/" platforms/rcore_drm.c
 grep -qF "$PATCH_TO" platforms/rcore_drm.c || { echo "заплатка egl не применилась" >&2; exit 1; }
 
+# Заплатка miniaudio (ALSA). Пока скринсейвер держит оболочку в SIGSTOP, поток HDMI идёт дальше: miniaudio ставит
+# stop_threshold = boundary. После SIGCONT она писала всё пропущенное со скоростью процессора, и каждый звук
+# превращался в щелчок (после 48 минут заставки - около минуты). Теперь отставание больше буфера отбрасывается.
+# Перезапускать поток нельзя: экран после этого несколько секунд молчит. snd_pcm_reset его не останавливает, а ставит
+# запись на текущее место. snd_pcm_forward не годится: в alsa-lib 1.2.14 snd_pcm_iec958_forward (наш HDMI) зовёт rewind,
+# слои расходятся, и следующая запись падает на assert.
+cat > "$WORK/alsa-skip.c" <<'PATCH'
+
+        /* OSES patch: after a long stall (SIGSTOP) skip what was missed instead of writing it at full speed. */
+        {
+            ma_snd_pcm_t* pPCM = (ma_snd_pcm_t*)pDevice->alsa.pPCMPlayback;
+            ma_snd_pcm_sframes_t bufferSize = (ma_snd_pcm_sframes_t)pDevice->playback.internalPeriodSizeInFrames * pDevice->playback.internalPeriods;
+            ma_snd_pcm_sframes_t avail = ((ma_snd_pcm_avail_update_proc)pDevice->pContext->alsa.snd_pcm_avail_update)(pPCM);
+            if (avail > bufferSize) {
+                typedef int (* ma_snd_pcm_reset_proc)(ma_snd_pcm_t* pcm);
+                ma_snd_pcm_reset_proc reset = (ma_snd_pcm_reset_proc)ma_dlsym(ma_device_get_log(pDevice), pDevice->pContext->alsa.asoundSO, "snd_pcm_reset");
+                if (reset != NULL) {
+                    reset(pPCM);
+                }
+            }
+        }
+PATCH
+MA=external/miniaudio.h
+line=$(awk '/^static ma_result ma_device_write__alsa\(/ {f=1} f && /ma_device_wait_write__alsa\(pDevice\)/ {w=1} f && w && /^        }/ {print NR; exit}' "$MA")
+[[ -n "$line" ]] || { echo "заплатка alsa: место не найдено в miniaudio.h" >&2; exit 1; }
+sed -i "${line}r $WORK/alsa-skip.c" "$MA"
+[[ "$(grep -c 'OSES patch' "$MA")" == 1 ]] || { echo "заплатка alsa не применилась" >&2; exit 1; }
+sed -n "$((line - 6)),$((line + 18))p" "$MA"
+
 # SUPPORT_SSH_KEYBOARD_RPI=0: не лезть в stdin/tty (termios, KDSKBMODE, O_NONBLOCK на stdin).
 # Клавиатура всё равно читается из evdev, а без tty игра запускается из супервизора/по ssh -n.
 echo "== make -j$JOBS (PLATFORM_DRM, GLES2, shared)"
@@ -97,7 +126,7 @@ cp "$OUT/libraylib.so.6.0.0" "$OUT/libraylib.so"
     echo "raylib $RAYLIB_VERSION (src/Makefile RAYLIB_VERSION=$(sed -n 's/^RAYLIB_VERSION *= *//p' Makefile))"
     echo "tarball sha256 $RAYLIB_SHA256"
     echo "flags PLATFORM=PLATFORM_DRM GRAPHICS=GRAPHICS_API_OPENGL_ES2 RAYLIB_LIBTYPE=SHARED CUSTOM_CFLAGS='-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0'"
-    echo "PATCHED (source modified): rcore_drm.c eglChooseConfig(NULL attribs, count) -> eglGetConfigs, see scripts/raylib-build-local.sh"
+    echo "PATCHED (source modified): rcore_drm.c eglChooseConfig(NULL attribs, count) -> eglGetConfigs; miniaudio.h ma_device_write__alsa skips the backlog after a stall; see scripts/raylib-build-local.sh"
     echo "built $(date -u +%FT%TZ) on $(uname -srm), $(gcc --version | head -1)"
     echo "NEEDED:"; readelf -d "$OUT/libraylib.so" | grep -E 'NEEDED|SONAME'
 } > "$OUT/BUILD-INFO.txt"

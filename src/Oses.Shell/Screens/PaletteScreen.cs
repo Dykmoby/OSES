@@ -53,6 +53,7 @@ internal sealed class PaletteScreen : Screen
 
     private void Preview(int i)
     {
+        if (i != _selected) Sounds.Play(Sfx.Move);
         _selected = i;
         Theme.Use(Palette.All[i]);
         App.Invalidate();
@@ -63,6 +64,7 @@ internal sealed class PaletteScreen : Screen
         if (_saved == Theme.Palette) return;
         _saved = Theme.Palette;
         PaletteConfig.Save(_saved);
+        Sounds.Play(Sfx.Confirm);
         App.Invalidate();
     }
 

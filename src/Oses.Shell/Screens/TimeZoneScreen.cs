@@ -76,6 +76,7 @@ internal sealed class TimeZoneScreen : Screen
             if (_open != null)
             {
                 _open = null;
+                Sounds.Play(Sfx.Back);
                 _list.Count = _groups.Count;
                 _list.Selected = _groupSelected;
                 _list.Scroll = 0;
@@ -91,6 +92,7 @@ internal sealed class TimeZoneScreen : Screen
         {
             _groupSelected = activated;
             _open = _groups[activated];
+            Sounds.Play(Sfx.Confirm);
             _list.Count = _open.Zones.Count;
             int cur = _open.Zones.FindIndex(z => z.Id == _current);
             _list.Selected = Math.Max(0, cur);
@@ -112,7 +114,7 @@ internal sealed class TimeZoneScreen : Screen
         App.Pop(busy);
         if (!r.Ok)
         {
-            App.Push(Dialog.Message(S.Error, S.TzSetFailed(r.Error!)));
+            App.Push(Dialog.Failure(S.TzSetFailed(r.Error!)));
             return;
         }
         _current = z.Id;

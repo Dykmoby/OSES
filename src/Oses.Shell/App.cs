@@ -71,6 +71,7 @@ internal sealed class App : IDisposable
     {
         s.App = this;
         _stack.Add(s);
+        Sounds.Play(s.OpenSound);
         s.OnOpen();
         _dirty = true;
     }
@@ -80,6 +81,7 @@ internal sealed class App : IDisposable
         int i = _stack.IndexOf(s);
         if (i < 0) return;
         _stack.RemoveAt(i);
+        Sounds.Play(s.CloseSound);
         s.OnClose();
         if (_stack.Count > 0 && i == _stack.Count) _stack[^1].OnResume();
         _dirty = true;
@@ -99,8 +101,9 @@ internal sealed class App : IDisposable
         _dirty = true;
     }
 
-    public void Toast(string text, double seconds = 3)
+    public void Toast(string text, double seconds = 3, Sfx sound = Sfx.Done)
     {
+        Sounds.Play(sound);
         _toast = text;
         _toastUntil = Now + seconds;
         _dirty = true;
@@ -167,6 +170,7 @@ internal sealed class App : IDisposable
             Screen top = Top;
             top.Update(input);
             UpdateSaverInhibit();
+            if (_firstFrameLogged) Sounds.Flush(); // what the start asks for waits until the sounds are loaded
 
             if (Status.Revision != _statusRevision) { _statusRevision = Status.Revision; _dirty = true; }
             if (_toast != null && now >= _toastUntil) { _toast = null; _dirty = true; }
@@ -191,6 +195,8 @@ internal sealed class App : IDisposable
                     _firstFrameLogged = true;
                     double ms = (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds;
                     Console.Error.WriteLine($"oses-shell: first frame {ms:0} ms after process start");
+                    Sounds.Load();
+                    Log.Info($"sounds loaded at {Now * 1000:0} ms");
                 }
             }
             else
@@ -245,11 +251,16 @@ internal sealed class App : IDisposable
     }
 
     private bool _saverInhibited;
+    private double _inhibitUntil;
 
-    /// <summary>No screensaver while the user waits for a command or an update: it stops this process.</summary>
+    /// <summary>
+    /// No screensaver while the user waits for a command or an update: it stops this process. Nor in the second after,
+    /// while the result is heard: the sound output would repeat the last 30 ms of it for as long as the saver runs.
+    /// </summary>
     private void UpdateSaverInhibit()
     {
-        bool inhibit = _stack.Any(s => s is UpdateProgressScreen or BusyOverlay);
+        if (_stack.Any(s => s is UpdateProgressScreen or BusyOverlay)) _inhibitUntil = Now + 1;
+        bool inhibit = Now < _inhibitUntil;
         if (inhibit == _saverInhibited) return;
         _saverInhibited = inhibit;
         ScreensaverConfig.SetInhibit(inhibit);
@@ -299,6 +310,13 @@ internal sealed class App : IDisposable
 
         Raylib.ClearBackground(Theme.Ink);
         Raylib.DrawRectangleGradientV(0, 0, Theme.Width, Theme.BodyHeight, Theme.Palette.BodyTop, Theme.Palette.BodyBottom);
+        (float drop, float darkness) = baseScreen.Leaving;
+        if (drop > 0)
+        {
+            Raylib.DrawRectangle(0, Theme.BodyHeight, Theme.Width, Theme.HintBarHeight, Theme.Palette.BodyBottom);
+            Rlgl.PushMatrix();
+            Rlgl.Translatef(0, MathF.Round(drop), 0);
+        }
         if (baseScreen.HasPanel) Draw.InsetPanel(Theme.Panel, 16);
         baseScreen.Draw();
         DrawStatusBar(baseScreen.Title);
@@ -317,6 +335,8 @@ internal sealed class App : IDisposable
         }
 
         if (_toast != null) DrawToast(_toast);
+        if (drop > 0) Rlgl.PopMatrix();
+        if (darkness > 0) Raylib.DrawRectangle(0, 0, Theme.Width, Theme.Height, Raylib.Fade(Color.Black, darkness));
     }
 
     /// <summary>On the console's body: the title (or the OSES lettering without one), Wi-Fi, battery and time.</summary>
@@ -407,6 +427,7 @@ internal sealed class App : IDisposable
     {
         foreach (Screen s in _stack) s.OnClose();
         Status.Dispose();
+        Sounds.Unload();
         Fonts.Unload();
         Icons.Unload();
         if (Raylib.IsWindowReady()) Raylib.CloseWindow();

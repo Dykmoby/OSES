@@ -26,13 +26,14 @@ internal sealed class ScreensaverScreen : Screen
         if (input.Has(Act.Back)) { Close(); return; }
         if (input.Has(Act.Triangle))
         {
-            if (App.Sys.IsFake) App.Toast(S.SaverPreviewPc);
-            else if (!ScreensaverConfig.RequestPreview(ScreensaverConfig.Ids[_list.Selected])) App.Toast(S.Error);
+            if (App.Sys.IsFake) App.Toast(S.SaverPreviewPc, sound: Sfx.Error);
+            else if (!ScreensaverConfig.RequestPreview(ScreensaverConfig.Ids[_list.Selected])) App.Toast(S.Error, sound: Sfx.Error);
             return;
         }
         if (activated < 0) return;
         _current = ScreensaverConfig.Ids[activated];
         ScreensaverConfig.Save(_current);
+        Sounds.Play(Sfx.Confirm);
         App.Invalidate();
     }
 

@@ -108,6 +108,7 @@ internal sealed class KeyboardScreen : Screen
 
         foreach (Act a in input.Actions)
         {
+            Sounds.Play(a is Act.Left or Act.Right or Act.Up or Act.Down ? Sfx.Move : Sfx.Key);
             switch (a)
             {
                 case Act.Left: _col = (_col - 1 + _layout[_row].Count) % _layout[_row].Count; break;
@@ -133,6 +134,7 @@ internal sealed class KeyboardScreen : Screen
                     {
                         _row = r;
                         _col = c;
+                        Sounds.Play(Sfx.Key);
                         Press(_layout[r][c].Key);
                         return;
                     }
@@ -185,6 +187,7 @@ internal sealed class KeyboardScreen : Screen
     private void Finish()
     {
         Close();
+        Sounds.Play(Sfx.Confirm);
         _onDone(_text);
     }
 
