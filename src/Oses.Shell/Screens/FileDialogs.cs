@@ -82,7 +82,7 @@ internal sealed class FileMenu : Screen
 /// <summary>Copies or moves, asks about taken names and shows how it goes when it takes time.</summary>
 internal sealed class FileTransferScreen : Screen
 {
-    public delegate void Finished(IReadOnlyList<string> paths, string? toast, FileStoreException? error);
+    public delegate void Finished(IReadOnlyList<string> paths, string? toast, FileStoreException? error, int linksLeft);
 
     private const double ShowAfter = 0.3;
     private readonly FileStore _store;
@@ -117,11 +117,13 @@ internal sealed class FileTransferScreen : Screen
     private async Task RunAsync()
     {
         IReadOnlyList<string> paths = [];
+        int linksLeft = 0;
         string? toast = null;
         FileStoreException? error = null;
         try
         {
-            paths = await Task.Run(() => _store.Transfer([.. _job.Items.Select(i => i.Path)], _folder, _job.Move, Ask, Report, _cts.Token));
+            TransferResult result = await Task.Run(() => _store.Transfer([.. _job.Items.Select(i => i.Path)], _folder, _job.Move, Ask, Report, _cts.Token));
+            (paths, linksLeft) = (result.Paths, result.LinksLeft);
             int items = _progress?.Items ?? 0;
             // Folders are merged file by file, so the items done may not be the ones that were chosen.
             string what = items == _job.Items.Count ? _job.What : S.FilesObject(0, items);
@@ -133,7 +135,7 @@ internal sealed class FileTransferScreen : Screen
         }
         catch (FileStoreException ex) { error = ex; }
         Close();
-        _onFinished(paths, toast, error);
+        _onFinished(paths, toast, error, linksLeft);
     }
 
     private void Report(FileProgress p)

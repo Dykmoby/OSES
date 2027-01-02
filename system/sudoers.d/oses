@@ -29,7 +29,13 @@ Cmnd_Alias OSES_NET = /usr/bin/nmcli *
 Cmnd_Alias OSES_BLUETOOTH = /usr/local/sbin/oses-bluetooth on, \
                             /usr/local/sbin/oses-bluetooth off
 
+# USB sticks in the file manager. The helper checks the id itself.
+Cmnd_Alias OSES_USB = /usr/local/sbin/oses-usb scan, \
+                      /usr/local/sbin/oses-usb rw *, \
+                      /usr/local/sbin/oses-usb ro *, \
+                      /usr/local/sbin/oses-usb eject *
+
 # Volume.
 Cmnd_Alias OSES_VOLUME = /usr/bin/amixer *
 
-pi ALL=(root) NOPASSWD: OSES_POWER, OSES_UNITS, OSES_TIME, OSES_NET, OSES_BLUETOOTH, OSES_VOLUME
+pi ALL=(root) NOPASSWD: OSES_POWER, OSES_UNITS, OSES_TIME, OSES_NET, OSES_BLUETOOTH, OSES_USB, OSES_VOLUME

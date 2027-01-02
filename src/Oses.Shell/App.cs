@@ -87,6 +87,9 @@ internal sealed class App : IDisposable
         _dirty = true;
     }
 
+    /// <summary>The screens over this one, from the nearest up.</summary>
+    public IReadOnlyList<Screen> Above(Screen s) => _stack[(_stack.IndexOf(s) + 1)..];
+
     public void Replace(Screen old, Screen next)
     {
         Pop(old);

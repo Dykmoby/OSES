@@ -26,6 +26,7 @@ internal sealed class FileFolderScreen : Screen
     private int _loading, _measuring;
     /// <summary>A command is running: the buttons wait.</summary>
     private bool _busy;
+    private bool _closed;
 
     public FileFolderScreen(FileSession files, string path)
     {
@@ -36,6 +37,8 @@ internal sealed class FileFolderScreen : Screen
     }
 
     public override string Title => _names[^1];
+    public string Folder => _path;
+    public bool Busy => _busy;
 
     private FileItem? Current => _items is { Count: > 0 } items && _list.Selected < items.Count ? items[_list.Selected] : null;
 
@@ -66,6 +69,7 @@ internal sealed class FileFolderScreen : Screen
 
     public override void OnOpen() => _ = LoadAsync();
     public override void OnResume() => _ = LoadAsync();
+    public override void OnClose() => _closed = true;
 
     /// <param name="select">Path of the item to put the cursor on; by default it stays on the same one.</param>
     private async Task LoadAsync(string? select = null)
@@ -76,12 +80,12 @@ internal sealed class FileFolderScreen : Screen
         try { items = await Task.Run(() => _files.Store.List(_path)); }
         catch (FileStoreException ex)
         {
-            if (id != _loading) return;
-            Report(ex);
+            if (id != _loading || _closed) return;
             Close();
+            Report(ex);
             return;
         }
-        if (id != _loading) return;
+        if (id != _loading || _closed) return;
         _items = items;
         _folders = items.Count(i => i.IsFolder);
         _list.Count = items.Count;
@@ -108,8 +112,9 @@ internal sealed class FileFolderScreen : Screen
     private void Report(FileStoreException ex)
     {
         Log.Warn($"files: {ex.Message} {ex.InnerException?.Message}");
-        App.Push(ex is NoSpaceException full
-            ? Dialog.Failure(S.FilesNoSpace(S.Size(full.Needed), S.Size(full.Free)), S.FilesNoSpaceTitle)
+        App.Push(_files.IsPulledOut([_path, .. _files.Paste?.Items.Select(i => i.Path) ?? []]) ? Dialog.Failure(S.UsbPulled, S.UsbPulledTitle)
+            : ex is NoSpaceException full
+            ? Dialog.Failure(S.FilesNoSpace(S.Size(full.Needed), S.Size(full.Free), full.OnCard), S.FilesNoSpaceTitle)
             : Dialog.Failure(S.Sentence(ex.Message)));
     }
 
@@ -355,12 +360,13 @@ internal sealed class FileFolderScreen : Screen
             App.Toast(S.FilesAlreadyHere, sound: Sfx.Back);
             return;
         }
-        App.Push(new FileTransferScreen(_files.Store, job, _path, (paths, toast, error) =>
+        App.Push(new FileTransferScreen(_files.Store, job, _path, (paths, toast, error, linksLeft) =>
         {
             // After an error the strip stays: another folder may do, or some room can be made.
             if (error != null) { Report(error); return; }
             EndPaste(toast, paths.Count > 0 ? Sfx.Done : Sfx.Back);
             _ = LoadAsync(paths.Count > 0 ? paths[0] : null);
+            if (linksLeft > 0) App.Push(Dialog.Message(S.FilesProgressTitle(job.Move), S.FilesLinksLeft(linksLeft)));
         }));
     }
 

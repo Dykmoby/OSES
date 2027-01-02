@@ -1,0 +1,136 @@
+#!/bin/sh
+# OSES: USB sticks for the file manager of the shell (there is no desktop to mount them).
+#
+#   oses-usb scan        mounts what was plugged in, forgets what was pulled out, prints one line per stick
+#   oses-usb rw <id>     makes it writable for one operation
+#   oses-usb ro <id>     back: everything is written out, the "in use" mark of its file system is cleared
+#   oses-usb eject <id>  unmounts the whole stick; it stays away until it is plugged in again
+#
+# A stick is mounted read-only and is writable only while the shell changes something on it. People pull sticks out
+# without ejecting, and the console's button cuts the power: this way both are harmless nearly always.
+#
+# A line of scan: <id> TAB <state> TAB <file system> TAB <label in hex>
+#   id     <number of the plugging>p<partition>, mounted on /run/oses-usb/<id>. Never used again for another stick.
+#   state  rw (can be made writable), ro (write-protected), unknown (a file system we do not read), bad (did not mount)
+# The label goes in hex: FAT keeps it in the code page of the PC that wrote it, not in UTF-8.
+#
+# Exit status: 1 failed, 2 usage, 3 the stick cannot be written to, 4 it is in use.
+
+DIR=/run/oses-usb
+BLOCK=/sys/class/block
+OWNER=${SUDO_UID:-1000}
+LC_ALL=C
+export LC_ALL
+TAB=$(printf '\t')
+
+log() { echo "oses-usb: $*" >&2; }
+
+# Names of the USB disks that have a medium in them (a card reader may be empty).
+disks() {
+    for s in "$BLOCK"/sd*; do
+        [ -e "$s/diskseq" ] && [ ! -e "$s/partition" ] || continue
+        case $(readlink -f "$s") in */usb[0-9]*/*) ;; *) continue ;; esac
+        [ "$(cat "$s/size" 2> /dev/null || echo 0)" -gt 0 ] && echo "${s##*/}"
+    done
+}
+
+# Partitions of a disk, or the disk itself when it has none.
+parts() {
+    found=
+    for p in "$BLOCK/$1/$1"*/partition; do
+        [ -e "$p" ] || continue
+        p=${p%/partition}
+        echo "${p##*/}"
+        found=1
+    done
+    [ -n "$found" ] || echo "$1"
+}
+
+field() { blkid -p -o value -s "$1" "/dev/$2" 2> /dev/null; }
+
+# Minutes between local time, in which FAT and exFAT write dates, and UTC.
+zone_minutes() {
+    z=$(date +%z)
+    h=${z#?}; h=${h%??}; m=${z#???}
+    echo "${z%????}$((${h#0} * 60 + ${m#0}))"
+}
+
+FLAGS=nosuid,nodev,noexec,noatime
+
+do_mount() {  # device, type, folder
+    o=ro,$FLAGS,uid=$OWNER,gid=$OWNER,umask=022
+    case $2 in
+        vfat) o=$o,utf8=1,time_offset=$(zone_minutes) ;;
+        exfat) o=$o,time_offset=$(zone_minutes) ;;
+        ntfs3) o=$o,windows_names ;;
+    esac
+    mount -t "$2" -o "$o" "/dev/$1" "$3"
+}
+
+scan() {
+    alive=" "
+    for d in $(disks); do alive="$alive$(cat "$BLOCK/$d/diskseq") "; done
+    for m in "$DIR"/*p*; do
+        [ -d "$m" ] || continue
+        seq=${m##*/}; seq=${seq%p*}
+        case $alive in *" $seq "*) continue ;; esac
+        if mountpoint -q "$m"; then umount -l "$m"; fi
+        rmdir "$m"
+    done
+    for e in "$DIR"/.ejected-*; do
+        case $alive in *" ${e##*-} "*) ;; *) rm -f "$e" ;; esac
+    done
+
+    for d in $(disks); do
+        seq=$(cat "$BLOCK/$d/diskseq") || continue
+        [ -e "$DIR/.ejected-$seq" ] && continue
+        for p in $(parts "$d"); do
+            id=${seq}p$(cat "$BLOCK/$p/partition" 2> /dev/null || echo 0)
+            type=$(field TYPE "$p")
+            # The service partitions of a boot stick are nobody's files.
+            case $(field PART_ENTRY_TYPE "$p") in c12a7328-* | 0xef | e3c9e316-*) continue ;; esac
+            state=rw
+            [ "$(cat "$BLOCK/$p/ro")" = 0 ] || state=ro
+            case $type in
+                vfat | exfat) driver=$type ;;
+                ntfs) driver=ntfs3 ;;
+                *) driver=; state=unknown ;;
+            esac
+            if [ -n "$driver" ] && ! mountpoint -q "$DIR/$id"; then
+                mkdir -p "$DIR/$id"
+                if ! do_mount "$p" "$driver" "$DIR/$id"; then
+                    rmdir "$DIR/$id"
+                    state=bad
+                fi
+            fi
+            label=$(field LABEL "$p" | od -An -v -tx1 | tr -d ' \n')
+            echo "$id$TAB$state$TAB$type$TAB${label%0a}"
+        done
+    done
+}
+
+need_id() {
+    case $1 in '' | *[!0-9p]* | p* | *p | *p*p*) log "bad id"; exit 2 ;; esac
+    mountpoint -q "$DIR/$1" || { log "$1 is not mounted"; exit 1; }
+}
+
+umask 022
+mkdir -p "$DIR" || exit 1
+exec 9> "$DIR/.lock"
+flock 9
+
+case "${1:-}" in
+    scan) scan ;;
+    # All the flags again: remount drops those it is not told.
+    rw) need_id "${2:-}"; mount -o "remount,rw,$FLAGS" "$DIR/$2" || exit 3 ;;
+    ro) need_id "${2:-}"; mount -o "remount,ro,$FLAGS" "$DIR/$2" ;;
+    eject)
+        need_id "${2:-}"
+        for m in "$DIR/${2%p*}"p*; do
+            if mountpoint -q "$m"; then umount "$m" || exit 4; fi
+            rmdir "$m"
+        done
+        : > "$DIR/.ejected-${2%p*}"
+        ;;
+    *) sed -n '4,7s/^# *//p' "$0" >&2; exit 2 ;;
+esac

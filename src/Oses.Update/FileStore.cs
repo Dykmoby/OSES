@@ -16,10 +16,24 @@ public enum NameConflict { Skip, KeepBoth, Replace }
 /// <param name="Left">How many more questions there can be after this one.</param>
 public sealed record FileConflict(string Source, string Target, bool IsFolder, int Left);
 
-/// <param name="Total">Bytes of everything to copy; 0 for a move, which copies nothing.</param>
+/// <param name="Total">Bytes of everything to copy; 0 for a move within one disk, which copies nothing.</param>
 public readonly record struct FileProgress(string Name, int Item, int Items, long Done, long Total);
 
-public readonly record struct CardSpace(long Free, long Total);
+public readonly record struct DiskSpace(long Free, long Total);
+
+/// <param name="Paths">The new paths, without the skipped items.</param>
+/// <param name="LinksLeft">Links that were not copied: the disk cannot hold them.</param>
+public sealed record TransferResult(IReadOnlyList<string> Paths, int LinksLeft);
+
+/// <summary>A USB stick, mounted read-only between the operations.</summary>
+/// <param name="Root">Its folder; the whole of it can be changed.</param>
+/// <param name="FileSystem">vfat, exfat or ntfs.</param>
+/// <param name="SetWritable">Opens it for writing and closes again; false when it did not work.</param>
+public sealed record FileDrive(string Root, string FileSystem, Func<bool, bool> SetWritable)
+{
+    /// <summary>FAT32 has no larger files.</summary>
+    public long MaxFileSize => FileSystem == "vfat" ? uint.MaxValue : long.MaxValue;
+}
 
 public readonly record struct FileTotals(long Bytes, int Files, int Folders);
 
@@ -30,18 +44,20 @@ public class FileStoreException : Exception
     public FileStoreException(string message, Exception inner) : base(message, inner) { }
 }
 
-/// <param name="free">What a copy may take, without <see cref="FileStore.Reserve"/>.</param>
-public sealed class NoSpaceException(long needed, long free) : FileStoreException("не хватает места на карте памяти")
+/// <param name="free">What a copy may take, on the card without <see cref="FileStore.Reserve"/>.</param>
+public sealed class NoSpaceException(long needed, long free, bool onCard) : FileStoreException("не хватает места")
 {
     public long Needed { get; } = needed;
     public long Free { get; } = free;
+    public bool OnCard { get; } = onCard;
 }
 
 /// <summary>
 /// File operations of the shell. Everything under <c>/data</c> can be read and copied from, but only the user's own
-/// folder <c>/data/files</c> can be changed: the games, the saves and the system are out of reach whatever the screen
-/// asks for. A folder reached through a link counts as read-only too, so a link cannot lead a deletion outside.
-/// A copy gets its name only when it is complete, so a power cut leaves no half-written files under real names.
+/// folder <c>/data/files</c> and the USB sticks (<see cref="Drives"/>) can be changed: the games, the saves and the
+/// system are out of reach whatever the screen asks for. A folder reached through a link counts as read-only too, so a
+/// link cannot lead a deletion outside. A copy gets its name only when it is complete, so a power cut or a stick
+/// pulled out leaves no half-written files under real names; a move to another disk deletes the original after that.
 /// </summary>
 public sealed class FileStore
 {
@@ -55,43 +71,101 @@ public sealed class FileStore
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private readonly object _gate = new();
-    private readonly string _staging;
     private readonly Func<string, long> _free;
+    private readonly Disk _card;
+    private volatile IReadOnlyList<Disk> _disks;
+
+    /// <summary>A place that can be changed, with the folder for unfinished work: a rename does not cross disks.</summary>
+    private sealed record Disk(string Root, FileDrive? Drive)
+    {
+        public readonly string Staging = Path.Combine(Root, StagingName);
+        public bool Equals(Disk? other) => other?.Root == Root;
+        public override int GetHashCode() => Root.GetHashCode();
+    }
 
     public string DataDir { get; }
-    /// <summary>The folder the user can change.</summary>
+    /// <summary>The user's folder on the card.</summary>
     public string Root { get; }
 
-    /// <param name="free">Free bytes on the card of a folder, for tests.</param>
+    /// <summary>The sticks that are in now. An operation that runs goes on with those it started with.</summary>
+    public IReadOnlyList<FileDrive> Drives
+    {
+        get => [.. _disks.Skip(1).Select(d => d.Drive!)];
+        set => _disks = [_card, .. value.Select(d => new Disk(Path.GetFullPath(d.Root), d))];
+    }
+
+    /// <param name="free">Free bytes on the disk of a folder, for tests.</param>
     public FileStore(string? dataDir = null, Func<string, long>? free = null)
     {
         DataDir = Path.GetFullPath(dataDir ?? OsesPaths.DataDir);
         Root = Path.Combine(DataDir, "files");
-        _staging = Path.Combine(Root, StagingName);
+        _card = new Disk(Root, null);
+        _disks = [_card];
         _free = free ?? (static dir => new DriveInfo(dir).AvailableFreeSpace);
     }
 
     public void EnsureRoot() => Guard("не удалось создать папку", () => Directory.CreateDirectory(Root));
 
-    public CardSpace Space() => Guard("не удалось узнать свободное место", () => new CardSpace(_free(DataDir), new DriveInfo(DataDir).TotalSize));
+    /// <summary>Of the disk this folder is on.</summary>
+    public DiskSpace Space(string folder) =>
+        Guard("не удалось узнать свободное место", () => new DiskSpace(_free(folder), new DriveInfo(folder).TotalSize));
 
     /// <summary>Whether things can be created, renamed and deleted in this folder.</summary>
-    public bool CanWrite(string folder)
+    public bool CanWrite(string folder) => DiskOf(folder) != null;
+
+    private Disk? DiskOf(string folder)
     {
         string path = Path.GetFullPath(folder);
-        if (!IsInside(path, Root, orSame: true) || IsInside(path, _staging, orSame: true)) return false;
-        for (string p = path; !p.Equals(Root, PathComparison); p = Path.GetDirectoryName(p)!)
-            if (FileTree.IsLink(p)) return false;
-        return true;
+        if (_disks.FirstOrDefault(d => IsInside(path, d.Root, orSame: true)) is not { } disk) return null;
+        if (IsInside(path, disk.Staging, orSame: true)) return null;
+        for (string p = path; !p.Equals(disk.Root, PathComparison); p = Path.GetDirectoryName(p)!)
+            if (FileTree.IsLink(p)) return null;
+        return disk;
+    }
+
+    /// <summary>A stick is writable until the result is disposed.</summary>
+    private static Unlocked Unlock(params ReadOnlySpan<Disk> disks)
+    {
+        var open = new Unlocked();
+        foreach (Disk disk in disks)
+        {
+            if (disk.Drive is not { } drive || open.Contains(drive)) continue;
+            if (drive.SetWritable(true)) { open.Add(drive); continue; }
+            open.Dispose();
+            throw new FileStoreException("на флешку не удаётся записать: она защищена от записи, или её нужно проверить на компьютере");
+        }
+        return open;
+    }
+
+    private sealed class Unlocked : List<FileDrive>, IDisposable
+    {
+        public void Dispose() => ForEach(static d => d.SetWritable(false));
+    }
+
+    /// <summary>Removes from the sticks what an operation cut off in the middle has left there.</summary>
+    public void CleanDrives()
+    {
+        lock (_gate)
+            foreach (Disk disk in _disks)
+            {
+                if (disk.Drive == null || !Directory.Exists(disk.Staging)) continue;
+                try
+                {
+                    using Unlocked _ = Unlock(disk);
+                    FileTree.DeleteTree(disk.Staging);
+                }
+                catch (FileStoreException) { } // write-protected: then it stays
+            }
     }
 
     /// <summary>Folders first, then files, each by name.</summary>
     public IReadOnlyList<FileItem> List(string folder) => Guard("не удалось открыть папку", () =>
     {
         var result = new List<FileItem>();
+        bool driveRoot = Drives.Any(d => Path.GetFullPath(d.Root).Equals(Path.GetFullPath(folder), PathComparison));
         foreach (FileSystemInfo info in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", AllEntries))
         {
-            if (info.Name == StagingName) continue;
+            if (info.Name == StagingName || (driveRoot && info.Name is "System Volume Information" or "$RECYCLE.BIN")) continue;
             bool link = info.LinkTarget != null;
             bool isFolder = link ? Directory.Exists(info.FullName) : info is DirectoryInfo;
             long size = isFolder || info is not FileInfo f || !f.Exists ? 0 : f.Length;
@@ -131,9 +205,19 @@ public sealed class FileStore
         return Encoding.UTF8.GetByteCount(name) > MaxNameBytes ? "Слишком длинное имя" : null;
     }
 
+    /// <summary>The same for a name on a certain disk: Windows, and with it every stick, allows fewer of them.</summary>
+    private static string? NameProblem(string name, Disk disk)
+    {
+        if (NameProblem(name) is { } problem) return problem;
+        if (disk.Drive == null) return null;
+        if (name.IndexOfAny(['\\', ':', '*', '?', '"', '<', '>', '|']) >= 0) return "На флешке в именах нельзя использовать \\ : * ? \" < > |";
+        return name[^1] is '.' or ' ' ? "На флешке имя не может кончаться точкой или пробелом" : null;
+    }
+
     public string CreateFolder(string parent, string name) => Guard("не удалось создать папку", () =>
     {
-        string path = NewPath(parent, name);
+        string path = NewPath(parent, name, out Disk disk);
+        using Unlocked _ = Unlock(disk);
         Directory.CreateDirectory(path);
         AtomicFile.FsyncDirectory(parent);
         return path;
@@ -142,8 +226,13 @@ public sealed class FileStore
     public string Rename(string path, string name) => Guard("не удалось переименовать", () =>
     {
         string parent = ParentOf(path);
-        if (Path.GetFileName(path) == name) return path;
-        string target = NewPath(parent, name);
+        string old = Path.GetFileName(path);
+        if (old == name) return path;
+        // «файл» to «Файл»: to exFAT it is one name, taken by the item itself.
+        bool sameItem = old.Equals(name, StringComparison.OrdinalIgnoreCase)
+            && !Directory.EnumerateFileSystemEntries(parent, "*", AllEntries).Any(p => Path.GetFileName(p) == name);
+        string target = NewPath(parent, name, out Disk disk, mayBeTaken: sameItem);
+        using Unlocked _ = Unlock(disk);
         AtomicFile.Rename(path, target);
         AtomicFile.FsyncDirectory(parent);
         return target;
@@ -154,19 +243,25 @@ public sealed class FileStore
     {
         lock (_gate)
         {
-            foreach (string path in paths) RequireWritable(ParentOf(path));
-            ResetStaging();
-            try
+            foreach (IGrouping<Disk, string> group in paths.GroupBy(p => RequireWritable(ParentOf(p))).ToList())
             {
-                for (int i = 0; i < paths.Count; i++)
+                Disk disk = group.Key;
+                using Unlocked _ = Unlock(disk);
+                ResetStaging(disk);
+                try
                 {
-                    AtomicFile.Rename(paths[i], Path.Combine(_staging, $"{i}"));
-                    AtomicFile.FsyncDirectory(ParentOf(paths[i]));
+                    foreach (string path in group) Discard(path, disk);
                 }
+                finally { FileTree.DeleteTree(disk.Staging); }
             }
-            finally { FileTree.DeleteTree(_staging); }
         }
     });
+
+    private static void Discard(string path, Disk disk)
+    {
+        AtomicFile.Rename(path, Path.Combine(disk.Staging, $"del-{Guid.NewGuid():N}"));
+        AtomicFile.FsyncDirectory(ParentOf(path));
+    }
 
     /// <summary>
     /// Copies or moves items into a folder. Items already done stay done when it is cancelled or fails.
@@ -176,17 +271,17 @@ public sealed class FileStore
     /// <see cref="OperationCanceledException"/>. A copy next to its original, or a folder and a file under one name, get
     /// a number without asking.
     /// </param>
-    /// <returns>The new paths, without the skipped items.</returns>
-    public IReadOnlyList<string> Transfer(IReadOnlyList<string> sources, string folder, bool move,
+    public TransferResult Transfer(IReadOnlyList<string> sources, string folder, bool move,
         Func<FileConflict, NameConflict> onConflict, Action<FileProgress>? progress = null, CancellationToken cancel = default) =>
         Guard(move ? "не удалось переместить" : "не удалось скопировать", () =>
     {
         lock (_gate)
         {
-            RequireWritable(folder);
+            Disk to = RequireWritable(folder);
+            Disk? from = null; // of a move; all its items are in one folder
             foreach (string source in sources)
             {
-                if (move) RequireWritable(ParentOf(source));
+                if (move) from = RequireWritable(ParentOf(source));
                 if (!Taken(source)) throw new FileStoreException($"«{Path.GetFileName(source)}» уже нет на месте");
                 if (!FileTree.IsLink(source) && IsInside(Path.GetFullPath(folder), Path.GetFullPath(source), orSame: true))
                     throw new FileStoreException($"нельзя поместить папку «{Path.GetFileName(source)}» в неё саму");
@@ -222,16 +317,47 @@ public sealed class FileStore
                 if (move) merged.Add(source);
             }
 
+            bool copies = !move || from != to;
             long total = 0, done = 0;
-            if (!move)
+            int linksLeft = 0;
+            if (to.Drive != null && copies) CheckForDrive();
+            if (copies)
             {
                 total = Measure(plan.Select(p => p.Source), cancel).Bytes;
-                long free = Math.Max(0, _free(DataDir) - Reserve);
-                if (total > free) throw new NoSpaceException(total, free);
+                long free = Math.Max(0, _free(to.Root) - (to.Drive == null ? Reserve : 0));
+                if (total > free) throw new NoSpaceException(total, free, to.Drive == null);
+            }
+
+            // What the stick cannot hold is found out before anything is copied.
+            void CheckForDrive()
+            {
+                plan.RemoveAll(p => FileTree.IsLink(p.Source) && LeaveLink(p.Source));
+                foreach (string source in plan.Select(p => p.Source)) Check(source);
+
+                void Check(string path)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    string name = Path.GetFileName(path);
+                    if (FileTree.IsLink(path)) { LeaveLink(path); return; }
+                    if (NameProblem(name, to) is { } problem) throw new FileStoreException($"«{name}»: {char.ToLower(problem[0])}{problem[1..]}");
+                    if (Directory.Exists(path))
+                        foreach (string child in Directory.EnumerateFileSystemEntries(path, "*", AllEntries)) Check(child);
+                    else if (new FileInfo(path).Length > to.Drive!.MaxFileSize)
+                        throw new FileStoreException($"«{name}» больше 4 ГБ. На флешку в формате FAT32 такой файл не помещается, нужен exFAT");
+                }
+
+                bool LeaveLink(string path)
+                {
+                    if (move) throw new FileStoreException($"«{Path.GetFileName(path)}» — ссылка, на флешку её не переместить");
+                    linksLeft++;
+                    return true;
+                }
             }
 
             var result = new List<string>();
-            ResetStaging();
+            using Unlocked _ = copies && move ? Unlock(to, from!) : Unlock(to);
+            ResetStaging(to);
+            if (move && copies) ResetStaging(from!);
             try
             {
                 for (int i = 0; i < plan.Count; i++)
@@ -244,22 +370,32 @@ public sealed class FileStore
                     Report();
 
                     string ready = source;
-                    if (!move)
+                    if (copies)
                     {
-                        ready = Path.Combine(_staging, $"{i}");
-                        CopyTree(source, ready, n => { done += n; Report(); }, cancel);
-                        AtomicFile.SyncFileSystem(_staging);
+                        ready = Path.Combine(to.Staging, $"{i}");
+                        CopyTree(source, ready, to.Drive, n => { done += n; Report(); }, cancel);
+                        AtomicFile.SyncFileSystem(to.Root);
                     }
                     result.Add(Place(ready, Path.Combine(into, name), conflict));
                     AtomicFile.FsyncDirectory(into);
-                    if (move) AtomicFile.FsyncDirectory(ParentOf(source));
+                    if (!move) continue;
+                    if (copies)
+                    {
+                        AtomicFile.SyncFileSystem(to.Root); // throws when the stick is gone, and the original stays
+                        Discard(source, from!);
+                    }
+                    else AtomicFile.FsyncDirectory(ParentOf(source));
                 }
                 // What was skipped stays where it is, and so does its folder.
                 foreach (string source in merged)
                     if (!Directory.EnumerateFileSystemEntries(source, "*", AllEntries).Any()) Directory.Delete(source);
             }
-            finally { FileTree.DeleteTree(_staging); }
-            return (IReadOnlyList<string>)result;
+            finally
+            {
+                FileTree.DeleteTree(to.Staging);
+                if (move && copies) FileTree.DeleteTree(from!.Staging);
+            }
+            return new TransferResult(result, linksLeft);
         }
     });
 
@@ -283,14 +419,8 @@ public sealed class FileStore
     /// <summary>Gives a complete item its final name and returns it.</summary>
     private static string Place(string ready, string target, NameConflict conflict)
     {
-        if (conflict == NameConflict.Replace && Taken(target))
-        {
-            // Swapped in one step: at any moment the name holds either the old item or the new one.
-            AtomicFile.ExchangeDirectories(ready, target);
-            FileTree.DeleteTree(ready);
-            return target;
-        }
-        target = FreeName(target);
+        // Only a file is replaced (folders are merged), and that is one step: the name holds the old one or the new one.
+        if (conflict != NameConflict.Replace) target = FreeName(target);
         AtomicFile.Rename(ready, target);
         return target;
     }
@@ -313,24 +443,26 @@ public sealed class FileStore
         }
     }
 
-    private static void CopyTree(string source, string target, Action<int> copied, CancellationToken cancel)
+    /// <param name="drive">The stick it goes to; null — the card.</param>
+    private static void CopyTree(string source, string target, FileDrive? drive, Action<int> copied, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
         if (new FileInfo(source).LinkTarget is { } link)
         {
+            if (drive != null) return;
             if (Directory.Exists(source)) Directory.CreateSymbolicLink(target, link);
             else File.CreateSymbolicLink(target, link);
             return;
         }
-        if (!Directory.Exists(source)) { CopyFile(source, target, copied, cancel); return; }
+        if (!Directory.Exists(source)) { CopyFile(source, target, drive, copied, cancel); return; }
 
         Directory.CreateDirectory(target);
         foreach (string child in Directory.EnumerateFileSystemEntries(source, "*", AllEntries))
-            CopyTree(child, Path.Combine(target, Path.GetFileName(child)), copied, cancel);
+            CopyTree(child, Path.Combine(target, Path.GetFileName(child)), drive, copied, cancel);
         Directory.SetLastWriteTimeUtc(target, Directory.GetLastWriteTimeUtc(source));
     }
 
-    private static void CopyFile(string source, string target, Action<int> copied, CancellationToken cancel)
+    private static void CopyFile(string source, string target, FileDrive? drive, Action<int> copied, CancellationToken cancel)
     {
         using (var from = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 0, FileOptions.SequentialScan))
         using (var to = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 0))
@@ -345,33 +477,32 @@ public sealed class FileStore
                 if ((unflushed += n) >= FlushEvery) { to.Flush(flushToDisk: true); unflushed = 0; }
                 copied(n);
             }
+            if (drive != null) to.Flush(flushToDisk: true); // a stick that was pulled out answers with an error here
         }
         File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(source));
-        if (!OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsWindows() && drive == null)
             File.SetUnixFileMode(target, File.GetUnixFileMode(source) | UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     private static readonly EnumerationOptions AllEntries = new() { AttributesToSkip = 0, IgnoreInaccessible = false };
 
     /// <summary>Removes what an operation cut off by a power loss has left.</summary>
-    private void ResetStaging()
+    private static void ResetStaging(Disk disk)
     {
-        FileTree.DeleteTree(_staging);
-        Directory.CreateDirectory(_staging);
+        FileTree.DeleteTree(disk.Staging);
+        Directory.CreateDirectory(disk.Staging);
     }
 
-    private string NewPath(string parent, string name)
+    private string NewPath(string parent, string name, out Disk disk, bool mayBeTaken = false)
     {
-        RequireWritable(parent);
-        if (NameProblem(name) is { } problem) throw new FileStoreException(problem);
+        disk = RequireWritable(parent);
+        if (NameProblem(name, disk) is { } problem) throw new FileStoreException(problem);
         string path = Path.Combine(parent, name);
-        return Taken(path) ? throw new FileStoreException($"«{name}» здесь уже есть") : path;
+        return Taken(path) && !mayBeTaken ? throw new FileStoreException($"«{name}» здесь уже есть") : path;
     }
 
-    private void RequireWritable(string folder)
-    {
-        if (!CanWrite(folder)) throw new FileStoreException("эту папку можно только смотреть");
-    }
+    private Disk RequireWritable(string folder) =>
+        DiskOf(folder) ?? throw new FileStoreException("эту папку можно только смотреть");
 
     private static string ParentOf(string path) =>
         Path.GetDirectoryName(Path.GetFullPath(path)) ?? throw new FileStoreException("эту папку можно только смотреть");
@@ -392,7 +523,7 @@ public sealed class FileStore
         try { return action(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new FileStoreException(ex.HResult is ENOSPC or ErrorDiskFull ? "не хватает места на карте памяти" : what, ex);
+            throw new FileStoreException(ex.HResult is ENOSPC or ErrorDiskFull ? "не хватает места" : what, ex);
         }
     }
 }

@@ -91,8 +91,22 @@ internal static class S
     public static string FilesStopped(bool move, int done, int items) => $"{(move ? "Перемещено" : "Скопировано")} {done} из {items}.";
     public const string FilesNothingDone = "Ничего не изменилось: всё пропущено.";
     public const string FilesNoSpaceTitle = "Не хватает места";
-    public static string FilesNoSpace(string needed, string free) =>
-        $"Нужно {needed}, свободно {free}. Ещё 512 МБ на карте всегда остаются для сохранений игр.";
+    public static string FilesNoSpace(string needed, string free, bool onCard) =>
+        $"Нужно {needed}, свободно {free}." + (onCard ? " Ещё 512 МБ на карте всегда остаются для сохранений игр." : "");
+    public static string FilesLinksLeft(int n) => $"Не скопировано: {n} {Plural(n, "ссылка", "ссылки", "ссылок")}. На флешках ссылок не бывает.";
+
+    public const string UsbStick = "Флешка";
+    public const string UsbEject = "Извлечь";
+    public const string UsbEjecting = "Извлечение…";
+    public const string UsbBusy = "Флешка ещё занята. Попробуйте чуть позже.";
+    public static string UsbEjected(string name) => name == UsbStick ? "Флешку можно вынимать." : $"Флешку «{name}» можно вынимать.";
+    public static string UsbFound(string name) => name == UsbStick ? "Флешка подключена." : $"Флешка «{name}» подключена.";
+    public static string UsbGone(string name) => name == UsbStick ? "Флешка отключена." : $"Флешка «{name}» отключена.";
+    public const string UsbUnreadable = "не читается";
+    public const string UsbPulledTitle = "Флешку вынули";
+    public const string UsbPulled = "Действие не закончено. Что не успело перенестись, осталось на прежнем месте.";
+    public const string UsbUnknown = "Консоль читает флешки в форматах FAT32, exFAT и NTFS, а эта в другом. Её можно отформатировать на компьютере, но всё, что на ней есть, сотрётся.";
+    public const string UsbBad = "Флешка повреждена. Проверьте её на компьютере: там могут предложить исправить ошибки.";
 
     public const string FileExists = "Такой файл уже есть";
     public const string FolderExists = "Такая папка уже есть";

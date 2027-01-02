@@ -118,7 +118,8 @@ public class SaveBackupsTests
     {
         using var data = new TempData();
         SaveBackups b = Backups(data);
-        Write(data, "save", new string('a', 5000) + Guid.NewGuid());
+        // Does not compress, so the byte in the middle belongs to the contents and not to some date in a tar header.
+        Write(data, "save", Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(5000)));
         SaveBackup copy = b.Create(Day1)!;
         byte[] bytes = File.ReadAllBytes(copy.Path);
         if (truncate) bytes = bytes[..(bytes.Length / 2)];

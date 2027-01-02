@@ -5,7 +5,7 @@ namespace Oses.Shell.Services;
 /// Env: OSES_SHELL_FAKE_NTP=yes (time synced; default no, so the manual date editor is reachable),
 /// OSES_SHELL_FAKE_VOLUME=none (no mixer, like the console's vc4-hdmi). Password "wrongpass" fails to connect.
 /// </summary>
-internal sealed class FakeSystemCommands : SystemCommands
+internal sealed partial class FakeSystemCommands : SystemCommands
 {
     private readonly object _lock = new();
     private readonly List<(string Ssid, int Signal, bool Secured)> _air =

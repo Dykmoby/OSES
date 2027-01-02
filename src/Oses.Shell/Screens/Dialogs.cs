@@ -37,6 +37,7 @@ internal class Dialog : Screen
         // Safe default: the cancel button is selected first for dangerous actions.
         new(title, text, [S.Cancel, confirmLabel], i => { if (i == 1) onConfirm(); }, danger, danger ? 0 : 1);
 
+    public bool IsFailure => _error;
     public override bool IsOverlay => true;
     public override Sfx OpenSound => _error ? Sfx.Error : Sfx.Confirm;
 

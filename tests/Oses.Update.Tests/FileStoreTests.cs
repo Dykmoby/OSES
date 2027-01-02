@@ -77,7 +77,7 @@ public class FileStoreTests
 
         Assert.False(store.CanWrite(link));
         Assert.Throws<FileStoreException>(() => store.Delete([Path.Combine(link, "save")]));
-        string copy = store.Transfer([link], store.CreateFolder(store.Root, "d"), move: false, Never)[0];
+        string copy = store.Transfer([link], store.CreateFolder(store.Root, "d"), move: false, Never).Paths[0];
         Assert.NotNull(new FileInfo(copy).LinkTarget);
         store.Delete([link]);
         Assert.Equal(["d"], Names(store.Root));
@@ -256,5 +256,143 @@ public class FileStoreTests
         Put(store.Root, "a/b/c");
         store.Delete([Path.Combine(store.Root, "a"), Put(store.Root, "f")]);
         Assert.Empty(Names(store.Root));
+    }
+
+    /// <summary>A stick is a folder that says when it is opened for writing.</summary>
+    private static (FileDrive Drive, List<bool> Log) Stick(TempData data, string fileSystem = "exfat", bool locked = false)
+    {
+        string root = Directory.CreateDirectory(Path.Combine(data.Dir, "stick")).FullName;
+        var log = new List<bool>();
+        return (new FileDrive(root, fileSystem, on => { log.Add(on); return !locked; }), log);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GoesToAStickAndBack(bool move)
+    {
+        var (data, store) = Make();
+        using var _ = data;
+        var (stick, log) = Stick(data);
+        Assert.False(store.CanWrite(stick.Root));
+        store.Drives = [stick];
+        Assert.True(store.CanWrite(stick.Root));
+        Put(store.Root, "a/b/one", "1234");
+        Put(store.Root, "two", "56");
+        var seen = new List<FileProgress>();
+
+        store.Transfer([Path.Combine(store.Root, "a"), Path.Combine(store.Root, "two")], stick.Root, move, Never, seen.Add);
+        Assert.Equal([true, false], log);
+        Assert.Equal(new FileProgress("two", 2, 2, 6, 6), seen[^1]);
+        Assert.Equal("1234", File.ReadAllText(Path.Combine(stick.Root, "a/b/one")));
+        Assert.Equal(["a", "two"], Names(stick.Root));
+        Assert.Equal(move ? [] : ["a", "two"], Names(store.Root));
+
+        string back = store.CreateFolder(store.Root, "back");
+        store.Transfer([Path.Combine(stick.Root, "a")], back, move, Never);
+        Assert.Equal("1234", File.ReadAllText(Path.Combine(back, "a/b/one")));
+        Assert.Equal(move ? ["two"] : ["a", "two"], Names(stick.Root));
+        store.Delete([Path.Combine(stick.Root, "two")]);
+        store.Rename(store.CreateFolder(stick.Root, "x"), "X");
+        Assert.Equal(move ? ["X"] : ["X", "a"], Names(stick.Root));
+        Assert.Equal(log.Count(on => on), log.Count(on => !on));
+
+        store.Drives = []; // pulled out
+        Assert.Throws<FileStoreException>(() => store.CreateFolder(stick.Root, "y"));
+    }
+
+    [Fact]
+    public void MovingToAStickMergesAndKeepsWhatWasSkipped()
+    {
+        var (data, store) = Make();
+        using var _ = data;
+        var (stick, _) = Stick(data);
+        store.Drives = [stick];
+        Put(store.Root, "a/keep", "new");
+        Put(store.Root, "a/over", "new");
+        Put(store.Root, "a/go", "new");
+        Put(stick.Root, "a/keep", "old");
+        Put(stick.Root, "a/over", "old");
+        store.Transfer([Path.Combine(store.Root, "a")], stick.Root, move: true,
+            c => Path.GetFileName(c.Source) == "keep" ? NameConflict.Skip : NameConflict.Replace);
+        Assert.Equal(["keep"], Names(Path.Combine(store.Root, "a")));
+        Assert.Equal(["go", "keep", "over"], Names(Path.Combine(stick.Root, "a")));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(stick.Root, "a/keep")));
+        Assert.Equal("new", File.ReadAllText(Path.Combine(stick.Root, "a/over")));
+    }
+
+    [Fact]
+    public void AStickThatCannotBeWrittenToLosesNothing()
+    {
+        var (data, store) = Make();
+        using var _ = data;
+        var (stick, _) = Stick(data, locked: true);
+        store.Drives = [stick];
+        string mine = Put(store.Root, "mine"), theirs = Put(stick.Root, "theirs");
+        Assert.Throws<FileStoreException>(() => store.Transfer([mine], stick.Root, move: true, Never));
+        Assert.Throws<FileStoreException>(() => store.Transfer([theirs], store.Root, move: true, Never));
+        Assert.Throws<FileStoreException>(() => store.Delete([theirs]));
+        store.Transfer([theirs], store.Root, move: false, Never); // reading is fine
+        Assert.Equal(["mine", "theirs"], Names(store.Root));
+        Assert.Equal(["theirs"], Names(stick.Root));
+    }
+
+    [Fact]
+    public void AStickNeedsItsOwnRoomButNoReserve()
+    {
+        var (data, store) = Make(free: 3);
+        using var _ = data;
+        var (stick, _) = Stick(data);
+        store.Drives = [stick];
+        store.Transfer([Put(store.Root, "ok", "123")], stick.Root, move: false, Never);
+        var full = Assert.Throws<NoSpaceException>(() => store.Transfer([Put(store.Root, "big", "1234")], stick.Root, move: true, Never));
+        Assert.Equal((4, 3, false), (full.Needed, full.Free, full.OnCard));
+        Assert.True(File.Exists(Path.Combine(store.Root, "big")));
+    }
+
+    [Fact]
+    public void WhatAStickCannotHoldIsFoundBeforeCopying()
+    {
+        var (data, store) = Make();
+        using var _ = data;
+        var (stick, log) = Stick(data, "vfat");
+        store.Drives = [stick];
+        foreach (string bad in new[] { "a:b", "what?", "end.", "end " })
+            Assert.Throws<FileStoreException>(() => store.CreateFolder(stick.Root, bad));
+        string folder = Path.GetDirectoryName(Put(store.Root, "d/first"))!;
+        if (!OperatingSystem.IsWindows())
+        {
+            string colon = Put(folder, "z:1");
+            var error = Assert.Throws<FileStoreException>(() => store.Transfer([folder], stick.Root, move: false, Never));
+            Assert.Contains("z:1", error.Message);
+            File.Delete(colon);
+            using (var big = new FileStream(Path.Combine(folder, "big"), FileMode.Create)) big.SetLength(1L << 32); // sparse
+            Assert.Contains("FAT32", Assert.Throws<FileStoreException>(() => store.Transfer([folder], stick.Root, move: false, Never)).Message);
+            File.Delete(Path.Combine(folder, "big"));
+        }
+        Assert.Empty(log);
+        Assert.Empty(Names(stick.Root));
+
+        if (!Env.CanSymlink) return;
+        File.CreateSymbolicLink(Path.Combine(folder, "link"), "first");
+        Assert.Throws<FileStoreException>(() => store.Transfer([folder], stick.Root, move: true, Never));
+        Assert.Equal(1, store.Transfer([folder], stick.Root, move: false, Never).LinksLeft);
+        Assert.Equal(["first"], Names(Path.Combine(stick.Root, "d")));
+        Assert.Equal(["first", "link"], Names(folder));
+    }
+
+    [Fact]
+    public void LeftoversOnAStickAreRemoved()
+    {
+        var (data, store) = Make();
+        using var _ = data;
+        var (stick, log) = Stick(data);
+        store.Drives = [stick];
+        store.CleanDrives();
+        Assert.Empty(log);
+        Put(stick.Root, ".oses-tmp/0/half");
+        store.CleanDrives();
+        Assert.Empty(Names(stick.Root));
+        Assert.Equal([true, false], log);
     }
 }

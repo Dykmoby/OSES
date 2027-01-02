@@ -66,6 +66,8 @@ const files = [
   [30, 2.2, '<rect x="6" y="6" width="12" height="12" rx="2"/>'
     + p('M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3') + dot(12, 12, 1.6)],       // Chip
   [30, 2.2, p('M2.5 12.5l4.5 4.5L16 7.5M12.5 16l1 1 8.5-9.5')],                                                // MarkAll
+  [30, 2.2, '<rect x="6" y="9" width="12" height="12" rx="2"/>' + p('M8 9V3h8v6M10.700 6h.01M13.300 6h.01')],     // Usb
+  [30, 2.2, p('M12 5l7.500 8.500h-15zM4.500 18.500h15')],                                                          // Eject
 ];
 // Folder again in large sizes: [x, y, size].
 const folders = [[0, 256, 128], [128, 256, 96], [128, 352, 84]];
