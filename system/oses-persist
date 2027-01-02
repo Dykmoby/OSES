@@ -1,0 +1,87 @@
+#!/bin/sh
+# OSES: what must outlive a power cut although / is read-only.
+#
+# With overlayroot everything written to / lives in RAM. The few things the
+# system itself has to remember are kept in /data/persist (root, 0700) and
+# mounted over their usual places at boot, before the services that use them:
+#   netplan      Wi-Fi networks and passwords (NetworkManager keeps them there)
+#   nm           /etc/NetworkManager/system-connections
+#   nm-state     /var/lib/NetworkManager
+#   bluetooth    paired gamepads
+#   timezone     the zone name
+#   bluetooth-on the switch of oses-bluetooth
+#
+#   oses-persist boot             oses-persist.service
+#   oses-persist timezone <zone>  the shell (through sudo): set and remember
+#
+# Does the same while / is writable (oses-root rw), so there is one copy of the
+# settings. Does nothing when /data is not a partition of its own; when the
+# partition does not mount, the system starts with the settings the card had
+# when it was converted, Wi-Fi included.
+#
+# Test overrides: OSES_DATA_DIR, OSES_PERSIST_ROOT (prefix of /etc, /var/lib),
+# OSES_MOUNT, OSES_MOUNTPOINT, OSES_PROC_MOUNTS, OSES_TIMEDATECTL, OSES_NETPLAN.
+
+DATA=${OSES_DATA_DIR:-/data}
+DIR=$DATA/persist
+R=${OSES_PERSIST_ROOT:-}
+MOUNT=${OSES_MOUNT:-mount}
+MOUNTPOINT=${OSES_MOUNTPOINT:-mountpoint}
+TIMEDATECTL=${OSES_TIMEDATECTL:-timedatectl}
+MOUNTS=${OSES_PROC_MOUNTS:-/proc/mounts}
+NETPLAN=${OSES_NETPLAN:-/usr/libexec/netplan/generate}
+ZONES=/usr/share/zoneinfo
+
+log() { echo "oses-persist: $*"; }
+
+# The first time: a complete copy of what the card has, or none.
+seed() {  # name, folder
+    [ ! -d "$DIR/$1" ] || return 0
+    rm -rf "$DIR/.$1.new"
+    cp -a "$2" "$DIR/.$1.new" && sync -f "$DIR" && mv -T "$DIR/.$1.new" "$DIR/$1" && sync "$DIR"
+}
+
+keep() {  # name, folder
+    mkdir -p "$R$2"
+    if ! seed "$1" "$R$2"; then log "cannot copy $2 to $DIR/$1"; return 1; fi
+    "$MOUNTPOINT" -q "$R$2" && return 0
+    "$MOUNT" --bind "$DIR/$1" "$R$2" || { log "cannot mount $DIR/$1 on $2"; return 1; }
+}
+
+valid_zone() {
+    case $1 in '' | /* | *..* | *[!A-Za-z0-9/_+-]*) return 1 ;; esac
+    [ -f "$ZONES/$1" ]
+}
+
+boot() {
+    # fstab mounts the boot partition read-only. While / is writable (oses-root rw) a new kernel must fit there too.
+    grep -q '^overlayroot / ' "$MOUNTS" || "$MOUNT" -o remount,rw /boot/firmware || log "/boot/firmware stays read-only"
+    "$MOUNTPOINT" -q "$DATA" || { log "$DATA is not a partition of its own, nothing to do"; exit 0; }
+    mkdir -p "$DIR" && chmod 700 "$DIR" || exit 1
+    rc=0
+    keep netplan /etc/netplan || rc=1
+    keep nm /etc/NetworkManager/system-connections || rc=1
+    keep nm-state /var/lib/NetworkManager || rc=1
+    keep bluetooth /var/lib/bluetooth || rc=1
+    # systemd read /etc/netplan before /data was there.
+    if [ -x "$NETPLAN" ]; then "$NETPLAN" || log "netplan generate failed"; fi
+    zone=$(cat "$DIR/timezone" 2> /dev/null)
+    if valid_zone "$zone" && [ "$(readlink "$R/etc/localtime")" != "$ZONES/$zone" ]; then
+        ln -sfn "$ZONES/$zone" "$R/etc/.localtime.new" && mv -T "$R/etc/.localtime.new" "$R/etc/localtime"
+        log "time zone $zone"
+    fi
+    exit "$rc"
+}
+
+case "${1:-}" in
+    boot) boot ;;
+    timezone)
+        valid_zone "${2:-}" || { echo "unknown time zone" >&2; exit 2; }
+        "$TIMEDATECTL" set-timezone "$2" || exit 1
+        "$MOUNTPOINT" -q "$DATA" || exit 0
+        mkdir -p "$DIR" && chmod 700 "$DIR" &&
+            echo "$2" > "$DIR/timezone.new" && sync "$DIR/timezone.new" &&
+            mv -f "$DIR/timezone.new" "$DIR/timezone" && sync "$DIR"
+        ;;
+    *) echo "usage: oses-persist boot | timezone <zone>" >&2; exit 2 ;;
+esac

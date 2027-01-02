@@ -1,0 +1,14 @@
+[Unit]
+Description=OSES: Wi-Fi networks, paired gamepads and time zone from /data
+# Not RequiresMountsFor=: without /data the console still starts, with the settings of the card.
+After=data.mount oses-system-apply.service
+Before=NetworkManager.service bluetooth.service oses-bluetooth.service oses-statusd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oses-persist boot
+RemainAfterExit=yes
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

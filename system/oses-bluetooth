@@ -11,6 +11,8 @@
 # line of its own and is not affected. Paired devices stay in /var/lib/bluetooth.
 
 STATE=/var/lib/oses/bluetooth-on
+# With a read-only root /var/lib is in RAM (see oses-persist).
+[ -d /data/persist ] && STATE=/data/persist/bluetooth-on
 DRIVER=/sys/bus/serial/drivers/hci_uart_bcm
 CHIP=serial0-0
 HCI=/sys/class/bluetooth/hci0

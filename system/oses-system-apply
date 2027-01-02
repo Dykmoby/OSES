@@ -35,6 +35,14 @@
 # restarted here: whoever triggered the run starts them, and they start only
 # after it finished (boot, supervisor exit 10, oses-rollback, deploy --start).
 #
+# Read-only root (overlayroot): what is written to / lives in RAM until the
+# power goes. So after the run on the live system the script runs once more on
+# the card's own root file system (/media/root-ro, pass "card"): same checks,
+# same order, but enable state through "systemctl --root" and no restarts. The
+# card is writable only while something differs (an update or a rollback), so
+# an ordinary boot never writes to it. If that pass fails the live system is
+# still right, and the next boot repeats both.
+#
 # Exit status: 0 everything matches the package; 1 something was not installed
 # (e.g. sudoers failed visudo: the old file stays; see the journal and
 # /data/system/apply.log); 2 nothing done (no usable current version, or it is
@@ -42,7 +50,8 @@
 #
 # Test overrides (sandbox, no root needed): OSES_DATA_DIR, OSES_APPLY_ROOT
 # (prefix of /etc, /usr/local/sbin, /var/lib; also skips chown and the root
-# check), OSES_SYSTEMCTL, OSES_VISUDO, OSES_APPLY_STEP_DELAY (seconds to sleep
+# check), OSES_APPLY_CARD (the card's root, for the second pass), OSES_MOUNT,
+# OSES_SYSTEMCTL, OSES_VISUDO, OSES_APPLY_STEP_DELAY (seconds to sleep
 # after each installed file, to kill a run midway).
 
 DATA=${OSES_DATA_DIR:-/data}
@@ -50,6 +59,9 @@ SYS=$DATA/system
 R=${OSES_APPLY_ROOT:-}
 SYSTEMCTL=${OSES_SYSTEMCTL:-systemctl}
 VISUDO=${OSES_VISUDO:-visudo}
+MOUNT=${OSES_MOUNT:-mount}
+PASS=${OSES_APPLY_PASS:-live}   # live | card
+if [ -z "$R" ]; then CARD=${OSES_APPLY_CARD:-/media/root-ro}; else CARD=${OSES_APPLY_CARD:-}; fi
 DELAY=${OSES_APPLY_STEP_DELAY:-0}
 
 UNIT_DIR=$R/etc/systemd/system
@@ -79,7 +91,7 @@ FAILED=0
 NOTES=""
 
 log() { echo "oses-system-apply: $*"; }
-note() { NOTES="$NOTES$(date -Iseconds) $*
+note() { NOTES="$NOTES$(date -Iseconds) ${CARD_TAG:-}$*
 "; }
 fail() { log "ERROR: $*"; note "ERROR: $*"; FAILED=1; }
 die() { log "$*"; exit 2; }
@@ -90,6 +102,55 @@ flush_notes() {
     printf '%s' "$NOTES" >> "$SYS/apply.log"
     chown --reference="$SYS" "$SYS/apply.log" 2>/dev/null
     NOTES=""
+}
+
+# Is / an overlay over a read-only card? ($CARD is its lower layer.)
+on_overlay() {
+    [ "$PASS" = live ] && [ -n "$CARD" ] && [ -d "$CARD/etc" ] || return 1
+    [ -n "${OSES_APPLY_CARD:-}" ] || grep -q "^overlayroot / overlay " /proc/mounts
+}
+
+# Ends the run: after the live pass the same script does the card.
+finish() {  # exit status of this pass
+    if on_overlay; then
+        OSES_APPLY_PASS=card OSES_APPLY_ROOT=$CARD sh "$0" || { _rc=$?; [ "$1" != 0 ] || exit "$_rc"; }
+    fi
+    exit "$1"
+}
+
+# Card pass: writable from the first change until the script exits.
+CARD_RW=0
+writable() {
+    [ "$PASS" = card ] && [ "$CARD_RW" = 0 ] || return 0
+    "$MOUNT" -o remount,rw "$R" || { fail "cannot make $R writable"; flush_notes; exit 1; }
+    CARD_RW=1
+    trap read_only EXIT
+}
+# The kernel refuses while a replaced file is still in use: a service that the
+# live pass has just restarted needs a moment to let it go.
+read_only() {
+    sync
+    for _i in 1 2 3 4 5 6 7 8 9 10; do
+        "$MOUNT" -o remount,ro "$R" 2> /dev/null && return
+        sleep 1
+    done
+    log "ERROR: $R is still writable, until the next reboot"
+}
+
+# systemctl of this pass: the card has no running systemd, only enable state.
+sctl() {
+    if [ "$PASS" = live ]; then
+        "$SYSTEMCTL" "$@"
+    else
+        case $1 in
+            enable | disable | reenable) "$SYSTEMCTL" --root="$R" "$@" ;;
+        esac
+    fi
+}
+
+# The whole sudo configuration of this pass.
+visudo_all() {
+    if [ "$PASS" = card ] && [ -z "${OSES_VISUDO:-}" ]; then chroot "$R" visudo -c; else "$VISUDO" -c; fi
 }
 
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
@@ -226,7 +287,7 @@ install_sudoers() {
         cp -p "$2" "$_bak" && sync "$_bak" || { rm -f "$1" "$_bak"; fail "cannot back up $2"; return 1; }
     fi
     mv -f "$1" "$2" || { rm -f "$1" "$_bak"; fail "cannot rename $1 to $2"; return 1; }
-    if ! _out=$("$VISUDO" -c 2>&1); then
+    if ! _out=$(visudo_all 2>&1); then
         if [ -f "$_bak" ]; then mv -f "$_bak" "$2"; else rm -f "$2"; fi
         sync "$SUDOERS_DIR"
         fail "sudo configuration is invalid with sudoers.d/oses of $V, restored the old file: $(echo "$_out" | tr '\n' ' ')"
@@ -241,8 +302,8 @@ remove_one() {
     _dst=$(dst_of "$_e")
     case $_e in
         unit:*)
-            "$SYSTEMCTL" stop --no-block "${_e#unit:}" 2>&1
-            "$SYSTEMCTL" disable --no-reload "${_e#unit:}" 2>&1
+            sctl stop --no-block "${_e#unit:}" 2>&1
+            sctl disable --no-reload "${_e#unit:}" 2>&1
             ;;
     esac
     if [ -e "$_dst" ] || [ -L "$_dst" ]; then
@@ -254,6 +315,14 @@ remove_one() {
 # ---------------------------------------------------------------- source
 
 [ -n "$R" ] || [ "$(id -u)" = 0 ] || die "run as root"
+[ "$PASS" = live ] || CARD_TAG="card: "
+# One run at a time: the service, install-system.sh and oses-rollback may meet.
+# The card pass runs inside the live one, under its lock.
+if [ "$PASS" = live ] && command -v flock > /dev/null 2>&1; then
+    mkdir -p "$R/run"
+    exec 9> "$R/run/oses-system-apply.lock"
+    flock -w 90 9 || die "another run has not finished in 90 s"
+fi
 
 link=$(readlink "$SYS/current") || die "no $SYS/current: nothing to apply"
 case $link in
@@ -312,10 +381,14 @@ if [ -f "$STATE" ]; then
 fi
 
 # Leftovers of a run that was cut off.
+for f in "$UNIT_DIR"/.oses-*.new "$SBIN_DIR"/.oses-*.new "$SUDOERS_DIR/.oses.new" "$MODLOAD_DIR/.oses.conf.new" "$SYSCTL_DIR"/.99-oses-*.new "$STATE.new"; do
+    [ -e "$f" ] && writable
+done
 rm -f "$UNIT_DIR"/.oses-*.new "$SBIN_DIR"/.oses-*.new "$SUDOERS_DIR/.oses.new" "$MODLOAD_DIR/.oses.conf.new" "$SYSCTL_DIR"/.99-oses-*.new "$STATE.new"
 if [ -f "$SUDOERS_DIR/.oses.old" ]; then
     # Cut off between the rename and the check of the whole configuration.
-    if "$VISUDO" -c > /dev/null 2>&1; then
+    writable
+    if visudo_all > /dev/null 2>&1; then
         rm -f "$SUDOERS_DIR/.oses.old"
     else
         mv -f "$SUDOERS_DIR/.oses.old" "$SUDOERS_DIR/oses"
@@ -334,8 +407,8 @@ done
 
 if [ -z "$CHANGED" ] && [ -z "$OBSOLETE" ] && [ -z "$SKIP" ] &&
     [ "$OLD_VERSION" = "$V" ] && [ "$OLD_STATUS" = complete ]; then
-    log "system files match $V"
-    exit 0
+    log "${CARD_TAG:-}system files match $V"
+    finish 0
 fi
 
 # Units whose [Install] section changes: their enable symlinks must be redone
@@ -359,7 +432,8 @@ done
 
 ALL="$NEW"
 for e in $OLD $SKIP; do has "$ALL" "$e" || ALL="$ALL $e"; done
-log "applying $V (was ${OLD_VERSION:-none}, ${OLD_STATUS:-no state}): changed:${CHANGED:- none}; obsolete:${OBSOLETE:- none}"
+writable
+log "${CARD_TAG:-}applying $V (was ${OLD_VERSION:-none}, ${OLD_STATUS:-no state}): changed:${CHANGED:- none}; obsolete:${OBSOLETE:- none}"
 write_state partial "$ALL" "$REENABLE" || { flush_notes; exit 1; }
 
 # ---------------------------------------------------------------- install
@@ -424,21 +498,21 @@ for e in $CHANGED $OBSOLETE $REENABLE; do
 done
 # shellcheck disable=SC2086
 if [ "$UNITS_TOUCHED" = 1 ]; then
-    [ -z "$DISABLE" ] || "$SYSTEMCTL" disable --no-reload $DISABLE 2>&1 || fail "systemctl disable$DISABLE failed"
-    [ -z "$REEN" ] || "$SYSTEMCTL" reenable --no-reload $REEN 2>&1 || fail "systemctl reenable$REEN failed"
-    [ -z "$ENABLE" ] || "$SYSTEMCTL" enable --no-reload $ENABLE 2>&1 || fail "systemctl enable$ENABLE failed"
-    "$SYSTEMCTL" daemon-reload || fail "systemctl daemon-reload failed"
+    [ -z "$DISABLE" ] || sctl disable --no-reload $DISABLE 2>&1 || fail "systemctl disable$DISABLE failed"
+    [ -z "$REEN" ] || sctl reenable --no-reload $REEN 2>&1 || fail "systemctl reenable$REEN failed"
+    [ -z "$ENABLE" ] || sctl enable --no-reload $ENABLE 2>&1 || fail "systemctl enable$ENABLE failed"
+    sctl daemon-reload || fail "systemctl daemon-reload failed"
 fi
 # shellcheck disable=SC2086
 {
-    [ -z "$RESTART" ] || { log "restarting$RESTART"; "$SYSTEMCTL" try-restart --no-block $RESTART 2>&1; }
-    [ -z "$START" ] || { log "starting$START"; "$SYSTEMCTL" start --no-block $START 2>&1; }
+    [ -z "$RESTART" ] || { log "restarting$RESTART"; sctl try-restart --no-block $RESTART 2>&1; }
+    [ -z "$START" ] || { log "starting$START"; sctl start --no-block $START 2>&1; }
 }
 if has "$INSTALLED" modload:oses.conf; then
-    "$SYSTEMCTL" restart --no-block systemd-modules-load.service 2>&1
+    sctl restart --no-block systemd-modules-load.service 2>&1
 fi
 if has "$INSTALLED" sysctl:99-oses-memory.conf; then
-    "$SYSTEMCTL" restart --no-block systemd-sysctl.service 2>&1
+    sctl restart --no-block systemd-sysctl.service 2>&1
 fi
 
 # ---------------------------------------------------------------- done
@@ -449,7 +523,7 @@ for e in $OBSOLETE; do has "$REMOVED" "$e" || FILES="$FILES $e"; done
 if [ "$FAILED" = 0 ]; then
     write_state complete "$FILES" ""
     note "applied system files of $V:${INSTALLED:+ installed$INSTALLED;}${REMOVED:+ removed$REMOVED;} done"
-    log "system files match $V"
+    log "${CARD_TAG:-}system files match $V"
 else
     write_state failed "$FILES" "$REENABLE"
     note "system files of $V applied with errors (see above)"
@@ -458,8 +532,8 @@ fi
 flush_notes
 
 # A new version of this script: run it, so its rules apply right away.
-if [ "$FAILED" = 0 ] && has "$INSTALLED" "helper:$SELF" && [ -z "${OSES_APPLY_REEXEC:-}" ]; then
+if [ "$PASS" = live ] && [ "$FAILED" = 0 ] && has "$INSTALLED" "helper:$SELF" && [ -z "${OSES_APPLY_REEXEC:-}" ]; then
     log "running the new $SELF"
     OSES_APPLY_REEXEC=1 exec "$SBIN_DIR/$SELF"
 fi
-exit "$FAILED"
+finish "$FAILED"

@@ -13,4 +13,7 @@ bash "$dir/test-supervisor.sh" "$build" || rc=1
 echo
 echo "=== oses-system-apply"
 bash "$dir/test-system-apply.sh" "$build" || rc=1
+echo
+echo "=== oses-persist, oses-root"
+bash "$dir/test-root.sh" "$build" || rc=1
 exit $rc

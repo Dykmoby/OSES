@@ -1,7 +1,7 @@
 [Unit]
 Description=OSES: Bluetooth as it was left, without power when it is off
 # Start from the files of the current system version.
-After=oses-system-apply.service dbus.service
+After=oses-system-apply.service oses-persist.service dbus.service
 
 [Service]
 Type=oneshot

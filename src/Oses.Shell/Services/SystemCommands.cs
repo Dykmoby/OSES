@@ -248,7 +248,7 @@ internal partial class SystemCommands
 
     public virtual async Task<CommandResult> SetTimeZoneAsync(string zone, CancellationToken ct = default)
     {
-        ProcessResult r = await RunAsync("sudo", ["-n", "timedatectl", "set-timezone", zone], TimeSpan.FromSeconds(10), ct);
+        ProcessResult r = await RunAsync("sudo", ["-n", "/usr/local/sbin/oses-persist", "timezone", zone], TimeSpan.FromSeconds(10), ct);
         if (r.Code != 0) return new CommandResult(ErrorText(r));
         TimeZoneInfo.ClearCachedData();
         return CommandResult.Success;

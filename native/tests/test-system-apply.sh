@@ -292,6 +292,62 @@ t_self_update() {
     end
 }
 
+t_card() {
+    begin "read-only root: the card gets the same files, and is writable only while something differs"
+    setup; mkdir -p "$T/card/etc"
+    cat > "$T/bin/mount" <<'EOF2'
+#!/bin/sh
+echo "$*" >> "$OSES_TEST_DIR/mount.log"
+[ ! -e "$OSES_TEST_DIR/mount-fails" ] || exit 32
+EOF2
+    chmod +x "$T/bin/mount"
+    export OSES_APPLY_CARD=$T/card OSES_MOUNT=$T/bin/mount
+    card_matches() { ( T=$T/as-root; rm -rf "$T"; mkdir -p "$T"; ln -s ../card "$T/root"; ln -s ../data "$T/data"; matches "$1" ); }
+    local rwro; rwro=$(printf '%s\n' "-o remount,rw $T/card" "-o remount,ro $T/card")
+    pkg 1.0; use 1.0; : > "$T/mount.log"; apply
+    [ "$RC" = 0 ] && matches 1.0 && card_matches 1.0 && ok "installed on both" || bad "exit $RC or files differ"
+    [ "$(cat "$T/mount.log")" = "$rwro" ] && ok "card: writable, then read-only again" || bad "mounts: $(cat "$T/mount.log")"
+    grep -q "^--root=$T/card enable --no-reload .*oses-supervisor.service" "$T/systemctl.log" && ok "units enabled on the card" || bad "systemctl: $(cat "$T/systemctl.log")"
+    grep "^--root" "$T/systemctl.log" | grep -qv "able --no-reload" && bad "a restart on the card" || ok "nothing started on the card"
+    : > "$T/mount.log"; apply
+    [ "$RC" = 0 ] && [ ! -s "$T/mount.log" ] && [ ! -s "$T/systemctl.log" ] && ok "second run: card not touched" || bad "second run: $(cat "$T/mount.log" "$T/systemctl.log")"
+    reboot_() { rm -rf "$T/root"; cp -a "$T/card" "$T/root"; : > "$T/mount.log"; }
+    reboot_; apply
+    [ "$RC" = 0 ] && [ ! -s "$T/mount.log" ] && [ ! -s "$T/systemctl.log" ] && ok "after a power cut: nothing to do" || bad "after a power cut: $(cat "$T/mount.log" "$T/systemctl.log")"
+
+    pkg 1.1; rm "$(sysd 1.1)/oses-wifi-ht-fix" "$(sysd 1.1)/oses-wifi-ht-fix.service"
+    printf '\n# 1.1\n' >> "$(sysd 1.1)/oses-system-apply"; use 1.1; : > "$T/mount.log"; apply
+    [ "$RC" = 0 ] && matches 1.1 && card_matches 1.1 && [ ! -e "$T/card/usr/local/sbin/oses-wifi-ht-fix" ] && ok "update with a new script and a removed unit" || bad "update: exit $RC"
+    [ "$(cat "$T/mount.log")" = "$rwro" ] && ok "one pass over the card" || bad "mounts: $(cat "$T/mount.log")"
+    grep -q "^--root=$T/card disable --no-reload oses-wifi-ht-fix.service" "$T/systemctl.log" && ok "removed unit disabled on the card" || bad "no disable on the card"
+
+    pkg 1.2; echo "# 1.2" >> "$(sysd 1.2)/oses-idle.service"; use 1.2; touch "$T/mount-fails"; apply
+    [ "$RC" = 1 ] && matches 1.2 && card_matches 1.1 && ok "the card cannot be made writable: exit 1, the live system is updated" || bad "exit $RC"
+    rm "$T/mount-fails"; apply
+    [ "$RC" = 0 ] && card_matches 1.2 && ok "the next run updates the card" || bad "exit $RC"
+
+    # Power cut in the middle of the card pass.
+    pkg 1.3; for f in "$(sysd 1.3)"/oses-*.service; do echo "# 1.3" >> "$f"; done; use 1.3
+    OSES_APPLY_CARD= apply
+    OSES_APPLY_STEP_DELAY=0.3 setsid sh "$APPLY" > "$T/killed.log" 2>&1 & local pid=$!
+    sleep 1; kill -9 -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+    grep -q "status partial" "$T/card/var/lib/oses/system-files" && ! card_matches 1.3 && ok "cut in the middle of the card" || bad "not cut: $(tail -n 2 "$T/killed.log")"
+    reboot_; apply
+    [ "$RC" = 0 ] && matches 1.3 && card_matches 1.3 && grep -q "status complete" "$T/card/var/lib/oses/system-files" && ok "the next boot finishes both" || bad "exit $RC"
+    unset OSES_APPLY_CARD OSES_MOUNT
+    end
+}
+
+t_parallel() {
+    begin "two runs at once: the second waits, both succeed"
+    setup; pkg 1.0; use 1.0
+    OSES_APPLY_STEP_DELAY=0.1 sh "$APPLY" > "$T/first.log" 2>&1 & local pid=$!
+    sleep 0.3; apply; local second=$RC
+    wait "$pid" && [ "$second" = 0 ] && matches 1.0 && ok "both exit 0" || bad "first: $(tail -n 1 "$T/first.log"), second: $second $(tail -n 1 "$T/apply.log")"
+    grep -q installed "$T/apply.log" && bad "the second run installed something" || ok "the second run found everything in place"
+    end
+}
+
 t_real_visudo() {
     begin "real visudo: the repo's sudoers.d/oses passes, garbage fails"
     local v; v=$(command -v visudo || ls /usr/sbin/visudo 2>/dev/null)
@@ -305,6 +361,6 @@ t_real_visudo() {
     end
 }
 
-ALL="t_bootstrap t_update t_helpers_only t_remove_and_rollback t_bad_sudoers t_sudoers_whole_config t_killed t_refuses t_reenable t_self_update t_real_visudo"
+ALL="t_bootstrap t_update t_helpers_only t_remove_and_rollback t_bad_sudoers t_sudoers_whole_config t_killed t_refuses t_reenable t_self_update t_card t_parallel t_real_visudo"
 for t in ${*:-$ALL}; do $t; done
 summary

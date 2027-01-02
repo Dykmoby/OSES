@@ -1,0 +1,54 @@
+#!/bin/sh
+# OSES: switch the root file system between read-only and writable. By hand, over ssh:
+#
+#   sudo oses-root status
+#   sudo oses-root rw    then reboot: / is writable, for apt and for changes in /etc
+#   sudo oses-root ro    then reboot: / is read-only again, writes to it live in RAM
+#
+# The switch is overlayroot=tmpfs:recurse=0 in cmdline.txt. recurse=0 matters:
+# without it (raspi-config does that) overlayroot would cover /data as well, and
+# saves would vanish at power off. If the console does not start, delete that
+# word from cmdline.txt on any computer: the partition is FAT.
+#
+# Test overrides: OSES_BOOT_DIR, OSES_PROC_MOUNTS, OSES_MOUNT, OSES_MOUNTPOINT, OSES_DATA_DIR.
+
+BOOT=${OSES_BOOT_DIR:-/boot/firmware}
+FILE=$BOOT/cmdline.txt
+MOUNTS=${OSES_PROC_MOUNTS:-/proc/mounts}
+MOUNT=${OSES_MOUNT:-mount}
+MOUNTPOINT=${OSES_MOUNTPOINT:-mountpoint}
+WORD=overlayroot=tmpfs:recurse=0
+
+die() { echo "oses-root: $*" >&2; exit 1; }
+state() { if grep -q "$1" "$2"; then echo read-only; else echo writable; fi; }
+
+# The file is replaced in one rename; the boot partition is writable only meanwhile.
+write_cmdline() {  # new line
+    case " $1" in *" root="*) ;; *) die "refusing to write a command line without root=" ;; esac
+    was_ro=0
+    grep -q " $BOOT vfat ro," "$MOUNTS" && was_ro=1
+    [ "$was_ro" = 0 ] || "$MOUNT" -o remount,rw "$BOOT" || die "cannot make $BOOT writable"
+    rc=0
+    printf '%s\n' "$1" > "$FILE.new" && sync "$FILE.new" && mv -f "$FILE.new" "$FILE" && sync "$BOOT" || rc=1
+    [ "$was_ro" = 0 ] || "$MOUNT" -o remount,ro "$BOOT"
+    [ "$rc" = 0 ] || die "cannot write $FILE"
+}
+
+without() { sed -n '1s/overlayroot=[^ ]* *//gp; 1!d' "$FILE"; }
+
+case "${1:-}" in
+    status) ;;
+    ro)
+        "$MOUNTPOINT" -q "${OSES_DATA_DIR:-/data}" || die "/data is not a partition of its own: games and saves would be read-only too"
+        [ -n "${OSES_BOOT_DIR:-}" ] || [ -e /usr/share/initramfs-tools/scripts/init-bottom/overlayroot ] || die "install the package overlayroot first"
+        line=$(without)
+        [ -n "$line" ] || line=$(head -n 1 "$FILE")
+        write_cmdline "$WORD $line"
+        ;;
+    rw)
+        line=$(without)
+        [ -z "$line" ] || write_cmdline "$line"
+        ;;
+    *) echo "usage: oses-root status | ro | rw" >&2; exit 2 ;;
+esac
+echo "now: $(state '^overlayroot / ' "$MOUNTS"), after a reboot: $(state overlayroot=tmpfs "$FILE")"
