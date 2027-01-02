@@ -25,6 +25,18 @@ internal abstract class Screen
     /// <summary>Work goes on that the screensaver, which stops this process, must not interrupt.</summary>
     public virtual bool HoldsScreensaver => false;
 
+    /// <summary>
+    /// It holds the screensaver for hours, so after a minute without input the app calls <see cref="DrawRest"/> instead
+    /// of <see cref="Draw"/>, also when a dialog is open over it. The input that ends this does nothing else.
+    /// </summary>
+    public virtual bool DrawsRest => false;
+
+    /// <summary>
+    /// A nearly black picture that leaves no mark on the panel: <paramref name="place"/> changes now and then, and
+    /// everything must move with it. Called once a second.
+    /// </summary>
+    public virtual void DrawRest(int place) { }
+
     /// <summary>Overlays (dialogs) are drawn over the screen below them, dimmed.</summary>
     public virtual bool IsOverlay => false;
 

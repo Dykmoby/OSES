@@ -63,10 +63,12 @@ internal sealed class InputReader
     /// <summary>True while a direction is held: the loop keeps ticking quickly for key repeat.</summary>
     public bool DirectionHeld { get; private set; }
 
-    public InputFrame Read(double now)
+    /// <param name="ignore">A script presses the buttons now.</param>
+    public InputFrame Read(double now, bool ignore = false)
     {
         InputFrame f = Frame;
         f.Clear();
+        if (ignore) return f;
         GamepadLayout.RefreshPads(now);
 
         // ── Directions with repeat: keyboard arrows, D-pad, left stick ──

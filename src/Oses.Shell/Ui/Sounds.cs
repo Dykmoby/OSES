@@ -36,6 +36,8 @@ internal static class Sounds
     private static Sfx _pending;
     private static bool _open;
 
+    public static bool IsOpen => _open;
+
     /// <summary>
     /// Opens the sound device. Takes a while, so it is called after the first frame. It stays open until the shell exits,
     /// though mixing silence costs about 3% of a core: when the HDMI stream starts anew, the screen is mute for some seconds.

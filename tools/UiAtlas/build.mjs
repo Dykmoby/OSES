@@ -48,6 +48,10 @@ const icons = [
   [26, 2.4, '<rect x="7" y="7" width="10" height="10" rx=".5"/>'],                                             // Square
   [30, 2.2, p('M4 4h12.500L20 7.500V20H4zM8 4v5h7V4M7.500 20v-6.500h9V20')],                                 // Saves
   [30, 2.2, p('M6.500 7.500l11 9-5.500 4.500V3l5.500 4.500-11 9')],                                                        // Bluetooth
+  [30, 2.2, '<path fill="#fff" d="M7.500 4.500v15l12-7.500z"/>'],                                                  // Play
+  [30, 2.2, '<path fill="#fff" d="M7 5h2.500v14H7zM14.500 5H17v14h-2.500z"/>'],                                     // Pause
+  [30, 2.2, '<path fill="#fff" d="M5 5.500v13l9.500-6.500z"/>' + p('M18.500 5.500v13')],                            // Next
+  [30, 2.2, '<path fill="#fff" d="M19 5.500v13l-9.500-6.500z"/>' + p('M5.500 5.500v13')],                           // Previous
 ];
 // From cell 48 (y = 192), under the lettering and the speaker.
 const folder = p('M3 6.5a1.5 1.5 0 0 1 1.5-1.5H9l2.5 3h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z');
@@ -68,6 +72,7 @@ const files = [
   [30, 2.2, p('M2.5 12.5l4.5 4.5L16 7.5M12.5 16l1 1 8.5-9.5')],                                                // MarkAll
   [30, 2.2, '<rect x="6" y="9" width="12" height="12" rx="2"/>' + p('M8 9V3h8v6M10.700 6h.01M13.300 6h.01')],     // Usb
   [30, 2.2, p('M12 5l7.500 8.500h-15zM4.500 18.500h15')],                                                          // Eject
+  [30, 2.2, p('M9 17.500V5.500l11-2v12') + '<circle cx="6.5" cy="17.5" r="2.700"/><circle cx="17.5" cy="15.5" r="2.700"/>'],  // FileMusic
 ];
 // Folder again in large sizes: [x, y, size].
 const folders = [[0, 256, 128], [128, 256, 96], [128, 352, 84]];

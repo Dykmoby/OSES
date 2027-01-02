@@ -3,7 +3,7 @@ using Raylib_cs;
 
 namespace Oses.Shell.Ui;
 
-internal enum FileKind { Folder, Image, Text, Archive, Other }
+internal enum FileKind { Folder, Image, Music, Text, Archive, Other }
 
 /// <summary>What the screens of the file manager draw alike.</summary>
 internal static class FileUi
@@ -16,6 +16,8 @@ internal static class FileUi
     public static FileKind KindOf(FileItem f) => f.IsFolder ? FileKind.Folder : Path.GetExtension(f.Name).ToLowerInvariant() switch
     {
         ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" => FileKind.Image,
+        // The last four are music too, though there is no decoder for them: the player says so.
+        ".mp3" or ".ogg" or ".oga" or ".flac" or ".wav" or ".m4a" or ".aac" or ".opus" or ".wma" => FileKind.Music,
         ".txt" or ".md" or ".log" or ".json" or ".ini" or ".cfg" or ".conf" or ".csv" or ".xml" or ".yml" or ".yaml" or ".sh" or ".srt" => FileKind.Text,
         ".zip" or ".gz" or ".tgz" or ".tar" or ".xz" or ".zst" or ".bz2" or ".7z" or ".rar" => FileKind.Archive,
         _ => FileKind.Other,
@@ -24,7 +26,7 @@ internal static class FileUi
     public static Icon IconOf(FileKind kind) => kind switch
     {
         FileKind.Folder => Icon.Folder, FileKind.Image => Icon.FileImage, FileKind.Text => Icon.FileText,
-        FileKind.Archive => Icon.FileZip, _ => Icon.File,
+        FileKind.Archive => Icon.FileZip, FileKind.Music => Icon.FileMusic, _ => Icon.File,
     };
 
     /// <summary>«картинка JPG».</summary>
@@ -34,7 +36,7 @@ internal static class FileUi
         string type = KindOf(f) switch
         {
             FileKind.Folder => S.FilesFolder, FileKind.Image => S.TypeImage, FileKind.Text => S.TypeText,
-            FileKind.Archive => S.TypeArchive, _ => S.TypeFile,
+            FileKind.Archive => S.TypeArchive, FileKind.Music => S.TypeMusic, _ => S.TypeFile,
         };
         string extension = Path.GetExtension(f.Name);
         return f.IsFolder || extension.Length is < 2 or > 6 ? type : $"{type} {extension[1..].ToUpperInvariant()}";

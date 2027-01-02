@@ -87,6 +87,15 @@ internal static class GamepadLayout
         return null;
     }
 
+    public static bool AnyButtonDown()
+    {
+        foreach (int pad in Pads)
+            for (GamepadButton b = GamepadButton.LeftFaceUp; b <= GamepadButton.RightThumb; b++)
+                if (Raylib.IsGamepadButtonDown(pad, b))
+                    return true;
+        return false;
+    }
+
     public static Glyph GlyphOf(PadButton b) => b switch
     {
         PadButton.Cross => Glyph.Cross, PadButton.Circle => Glyph.Circle, PadButton.Square => Glyph.Square,

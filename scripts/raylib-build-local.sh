@@ -171,12 +171,197 @@ RLAPI void OsesRescanInput(void)
 open(path, "w").write(text)
 PATCH
 
+# Дополнение для проигрывателя музыки: OsesMusic* отдаёт отсчёты s16 из файла, а играет их поток оболочки через AudioStream.
+# Свой поток raylib (UpdateMusicStream) не подходит:
+# - читает файл и декодирует под замком микшера, и на медленном чтении с карты звук рвётся;
+# - если файл перестал читаться (вынули флешку), крутится в нём вечно;
+# - MP3 перематывает, декодируя всё подряд от начала: час музыки - около минуты.
+cat >> raudio.c <<'PATCH'
+
+/* OSES patch: decoders for the music player of the shell. One handle is used by one thread at a time. */
+typedef struct OsesMusic { int type; void *ctx; int channels; drmp3_uint64 (*marks)[2]; int markCount, markSpace; } OsesMusic;
+enum { OSES_MP3 = 1, OSES_OGG, OSES_FLAC, OSES_WAV };
+
+/* By the contents: extensions lie. Everything unknown is tried as MP3 if it is called so. */
+static int OsesMusicType(const char *path)
+{
+    unsigned char h[10] = { 0 };
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return 0;
+    size_t n = fread(h, 1, 10, f);
+    if ((n == 10) && (memcmp(h, "ID3", 3) == 0))
+    {
+        long size = ((h[6] & 0x7F) << 21) | ((h[7] & 0x7F) << 14) | ((h[8] & 0x7F) << 7) | (h[9] & 0x7F);
+        memset(h, 0, 4);
+        if (fseek(f, 10 + size, SEEK_SET) == 0) n = fread(h, 1, 4, f);
+    }
+    fclose(f);
+    if (n < 4) return 0;
+    if (memcmp(h, "fLaC", 4) == 0) return OSES_FLAC;
+    if (memcmp(h, "OggS", 4) == 0) return OSES_OGG;
+    if ((memcmp(h, "RIFF", 4) == 0) || (memcmp(h, "RF64", 4) == 0) || (memcmp(h, "FORM", 4) == 0)) return OSES_WAV;
+    return IsFileExtension(path, ".mp3")? OSES_MP3 : 0;
+}
+
+RLAPI void OsesMusicClose(OsesMusic *m)
+{
+    if (m == NULL) return;
+    if (m->type == OSES_MP3) { drmp3_uninit((drmp3 *)m->ctx); RL_FREE(m->ctx); }
+    else if (m->type == OSES_OGG) stb_vorbis_close((stb_vorbis *)m->ctx);
+    else if (m->type == OSES_FLAC) drflac_close((drflac *)m->ctx);
+    else if (m->type == OSES_WAV) { drwav_uninit((drwav *)m->ctx); RL_FREE(m->ctx); }
+    RL_FREE(m->marks);
+    RL_FREE(m);
+}
+
+/* NULL if it is not music we can play. frames: 0 if unknown. */
+RLAPI OsesMusic *OsesMusicOpen(const char *path, int *rate, int *channels, long long *frames)
+{
+    OsesMusic *m = (OsesMusic *)RL_CALLOC(1, sizeof(OsesMusic));
+    m->type = OsesMusicType(path);
+    *rate = *channels = 0;
+    *frames = 0;
+    if (m->type == OSES_MP3)
+    {
+        drmp3 *mp3 = (drmp3 *)RL_CALLOC(1, sizeof(drmp3));
+        if (drmp3_init_file(mp3, path, NULL))
+        {
+            m->ctx = mp3;
+            *rate = mp3->sampleRate;
+            *channels = mp3->channels;
+            int kbps = drmp3_hdr_bitrate_kbps(mp3->decoder.header);
+            /* Without the frame count in the file all of it must be read: for a long one an estimate will do. */
+            if ((mp3->totalPCMFrameCount == DRMP3_UINT64_MAX) && (mp3->streamLength > 32*1024*1024) && (kbps > 0))
+                *frames = (long long)((double)mp3->streamLength*8/(kbps*1000.0)*mp3->sampleRate);
+            else *frames = (long long)drmp3_get_pcm_frame_count(mp3);
+        }
+        else RL_FREE(mp3);
+    }
+    else if (m->type == OSES_OGG)
+    {
+        stb_vorbis *ogg = stb_vorbis_open_filename(path, NULL, NULL);
+        if (ogg != NULL)
+        {
+            m->ctx = ogg;
+            stb_vorbis_info info = stb_vorbis_get_info(ogg);
+            *rate = info.sample_rate;
+            *channels = info.channels;
+            *frames = stb_vorbis_stream_length_in_samples(ogg);
+        }
+        else m->type = OSES_FLAC; /* FLAC in an Ogg file */
+    }
+    if (m->type == OSES_FLAC)
+    {
+        drflac *flac = drflac_open_file(path, NULL);
+        if (flac != NULL)
+        {
+            m->ctx = flac;
+            *rate = flac->sampleRate;
+            *channels = flac->channels;
+            *frames = (long long)flac->totalPCMFrameCount;
+        }
+    }
+    else if (m->type == OSES_WAV)
+    {
+        drwav *wav = (drwav *)RL_CALLOC(1, sizeof(drwav));
+        if (drwav_init_file(wav, path, NULL))
+        {
+            m->ctx = wav;
+            *rate = wav->sampleRate;
+            *channels = wav->channels;
+            *frames = (long long)wav->totalPCMFrameCount;
+        }
+        else RL_FREE(wav);
+    }
+    m->channels = *channels;
+    if ((m->ctx != NULL) && (*rate > 0) && (*channels > 0)) return m;
+    if (m->ctx != NULL) OsesMusicClose(m);
+    else RL_FREE(m);
+    return NULL;
+}
+
+/* Where MP3 frames start, one in 10 seconds of what has been passed, so that a seek back does not go from the start of the file. */
+static void OsesMusicMark(OsesMusic *m)
+{
+    drmp3 *mp3 = (drmp3 *)m->ctx;
+    drmp3_uint64 next = mp3->currentPCMFrame + mp3->pcmFramesRemainingInMP3Frame;
+    if (next < (drmp3_uint64)m->markCount*mp3->sampleRate*10) return;
+    if (m->markCount == m->markSpace)
+    {
+        m->markSpace += 256;
+        m->marks = RL_REALLOC(m->marks, m->markSpace*sizeof(*m->marks));
+    }
+    m->marks[m->markCount][0] = next;
+    m->marks[m->markCount++][1] = mp3->streamCursor - mp3->dataSize;
+}
+
+/* Fewer frames than asked for: the end, or the file cannot be read any more. */
+RLAPI int OsesMusicRead(OsesMusic *m, short *out, int frames)
+{
+    int done = 0;
+    while (done < frames)
+    {
+        short *to = out + done*m->channels;
+        int n = 0;
+        if (m->type == OSES_MP3) n = (int)drmp3_read_pcm_frames_s16((drmp3 *)m->ctx, frames - done, to);
+        else if (m->type == OSES_OGG) n = stb_vorbis_get_samples_short_interleaved((stb_vorbis *)m->ctx, m->channels, to, (frames - done)*m->channels);
+        else if (m->type == OSES_FLAC) n = (int)drflac_read_pcm_frames_s16((drflac *)m->ctx, frames - done, to);
+        else if (m->type == OSES_WAV) n = (int)drwav_read_pcm_frames_s16((drwav *)m->ctx, frames - done, to);
+        if (n <= 0) break;
+        done += n;
+        if (m->type == OSES_MP3) OsesMusicMark(m);
+    }
+    return done;
+}
+
+RLAPI void OsesMusicSeek(OsesMusic *m, long long frame)
+{
+    if (m->type == OSES_OGG) stb_vorbis_seek((stb_vorbis *)m->ctx, (unsigned int)frame);
+    else if (m->type == OSES_FLAC) drflac_seek_to_pcm_frame((drflac *)m->ctx, frame);
+    else if (m->type == OSES_WAV) drwav_seek_to_pcm_frame((drwav *)m->ctx, frame);
+    else if (m->type == OSES_MP3)
+    {
+        /* Only the headers of the frames on the way are read; the last ones are decoded, the next ones depend on them. */
+        const drmp3_uint64 run = 12*1152;
+        drmp3 *mp3 = (drmp3 *)m->ctx;
+        drmp3_uint64 target = (drmp3_uint64)frame + mp3->delayInPCMFrames;
+        int mark = m->markCount - 1;
+        while ((mark >= 0) && (m->marks[mark][0] + run > target)) mark--;
+        if ((target < mp3->currentPCMFrame) || ((mark >= 0) && (m->marks[mark][0] > mp3->currentPCMFrame + mp3->pcmFramesRemainingInMP3Frame)))
+        {
+            if (!drmp3_seek_to_start_of_stream(mp3)) return;
+            if (mark >= 0)
+            {
+                if (!drmp3__on_seek_64(mp3, m->marks[mark][1], DRMP3_SEEK_SET)) return;
+                mp3->currentPCMFrame = m->marks[mark][0];
+            }
+        }
+        if (mp3->currentPCMFrame + run < target)
+        {
+            mp3->currentPCMFrame += mp3->pcmFramesRemainingInMP3Frame;
+            mp3->pcmFramesRemainingInMP3Frame = 0;
+        }
+        while (mp3->currentPCMFrame + run < target)
+        {
+            drmp3_uint32 n = drmp3_decode_next_frame_ex(mp3, NULL, NULL, NULL);
+            mp3->pcmFramesRemainingInMP3Frame = 0;
+            if (n == 0) return;
+            mp3->currentPCMFrame += n;
+            OsesMusicMark(m);
+        }
+        /* The delay at the start is skipped by the decoder itself and is not counted as read. */
+        drmp3_uint64 from = (mp3->currentPCMFrame > mp3->delayInPCMFrames)? mp3->currentPCMFrame : mp3->delayInPCMFrames;
+        if (target > from) drmp3_read_pcm_frames_s16(mp3, target - from, NULL);
+    }
+}
+PATCH
+
 # SUPPORT_SSH_KEYBOARD_RPI=0: не лезть в stdin/tty (termios, KDSKBMODE, O_NONBLOCK на stdin).
 # Клавиатура всё равно читается из evdev, а без tty игра запускается из супервизора/по ssh -n.
-# SUPPORT_FILEFORMAT_JPG=1: в raylib 6.0 JPG по умолчанию выключен, а «Файлы» показывают фотографии.
+# SUPPORT_FILEFORMAT_JPG=1, _FLAC=1: в raylib 6.0 по умолчанию выключены, а «Файлы» показывают фотографии и играют музыку.
 echo "== make -j$JOBS (PLATFORM_DRM, GLES2, shared)"
 make -j"$JOBS" PLATFORM=PLATFORM_DRM GRAPHICS=GRAPHICS_API_OPENGL_ES2 RAYLIB_LIBTYPE=SHARED \
-     CUSTOM_CFLAGS="-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0 -DSUPPORT_FILEFORMAT_JPG=1"
+     CUSTOM_CFLAGS="-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_FLAC=1"
 
 ls -l libraylib.so*
 rm -f "$OUT"/libraylib.so* "$OUT"/SHA256SUMS "$OUT"/BUILD-INFO.txt
@@ -188,8 +373,8 @@ cp "$OUT/libraylib.so.6.0.0" "$OUT/libraylib.so"
 {
     echo "raylib $RAYLIB_VERSION (src/Makefile RAYLIB_VERSION=$(sed -n 's/^RAYLIB_VERSION *= *//p' Makefile))"
     echo "tarball sha256 $RAYLIB_SHA256"
-    echo "flags PLATFORM=PLATFORM_DRM GRAPHICS=GRAPHICS_API_OPENGL_ES2 RAYLIB_LIBTYPE=SHARED CUSTOM_CFLAGS='-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0'"
-    echo "PATCHED (source modified): rcore_drm.c eglChooseConfig(NULL attribs, count) -> eglGetConfigs; miniaudio.h ma_device_write__alsa skips the backlog after a stall; rcore_drm.c input: touchpads and motion sensors skipped, D-pad axes, OsesRescanInput(); see scripts/raylib-build-local.sh"
+    echo "flags PLATFORM=PLATFORM_DRM GRAPHICS=GRAPHICS_API_OPENGL_ES2 RAYLIB_LIBTYPE=SHARED CUSTOM_CFLAGS='-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0 -DSUPPORT_FILEFORMAT_JPG=1 -DSUPPORT_FILEFORMAT_FLAC=1'"
+    echo "PATCHED (source modified): rcore_drm.c eglChooseConfig(NULL attribs, count) -> eglGetConfigs; miniaudio.h ma_device_write__alsa skips the backlog after a stall; rcore_drm.c input: touchpads and motion sensors skipped, D-pad axes, OsesRescanInput(); raudio.c OsesMusic*(); see scripts/raylib-build-local.sh"
     echo "built $(date -u +%FT%TZ) on $(uname -srm), $(gcc --version | head -1)"
     echo "NEEDED:"; readelf -d "$OUT/libraylib.so" | grep -E 'NEEDED|SONAME'
 } > "$OUT/BUILD-INFO.txt"

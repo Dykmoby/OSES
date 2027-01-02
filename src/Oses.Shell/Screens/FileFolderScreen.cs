@@ -62,7 +62,7 @@ internal sealed class FileFolderScreen : Screen
             var actions = new Hint(Glyph.Triangle, S.FilesActions, Act.Triangle);
             if (_marks.Count > 0)
                 return [new(Glyph.Cross, _marks.Contains(item.Path) ? S.FilesUnmark : S.FilesMark, Act.Confirm), actions, new(Glyph.Circle, S.FilesUnmarkAll, Act.Back)];
-            bool opens = FileUi.KindOf(item) is FileKind.Folder or FileKind.Image or FileKind.Text;
+            bool opens = FileUi.KindOf(item) is FileKind.Folder or FileKind.Image or FileKind.Music or FileKind.Text;
             return [opens ? open : new(Glyph.Cross, S.FilesProperties, Act.Confirm), back, actions, new(Glyph.Square, S.FilesMark, Act.Square)];
         }
     }
@@ -203,6 +203,10 @@ internal sealed class FileFolderScreen : Screen
                 List<FileItem> images = [.. _items!.Where(i => FileUi.KindOf(i) == FileKind.Image)];
                 App.Push(new FileImageScreen(this, images, images.IndexOf(item)));
                 break;
+            case FileKind.Music:
+                List<FileItem> songs = [.. _items!.Where(i => FileUi.KindOf(i) == FileKind.Music)];
+                App.Push(new FileMusicScreen(this, songs, songs.IndexOf(item), _names));
+                break;
             case FileKind.Text: App.Push(new FileTextScreen(this, item, _names)); break;
             default: ShowProperties(item); break;
         }
@@ -236,6 +240,15 @@ internal sealed class FileFolderScreen : Screen
             }
             Do(a, [item]);
         }));
+    }
+
+    /// <summary>The viewer cannot read the file. If that is because the stick was pulled out, closes it and says so.</summary>
+    public bool ClosedAsPulledOut(FileItem item, Screen viewer)
+    {
+        if (!_files.IsPulledOut(item.Path)) return false;
+        App.Pop(viewer);
+        App.Push(Dialog.Failure(S.UsbPulled, S.UsbPulledTitle));
+        return true;
     }
 
     /// <summary>The viewer went on to another file: the cursor follows.</summary>

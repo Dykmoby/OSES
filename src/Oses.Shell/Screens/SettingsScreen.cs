@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Oses.Shell.Input;
 using Oses.Shell.Services;
 using Oses.Shell.Ui;
@@ -17,20 +16,21 @@ internal sealed class SettingsScreen : Screen
     private string? _zone;
     private bool? _ntpSynced;
     private string? _pad;
-    private VolumeInfo? _volume;
-    private bool _volumeLoaded;
-    private int _volumeTarget = -1;
-    private bool _volumeApplying;
+    private VolumeControl _volume = null!;
     private string _saver = ScreensaverConfig.Load();
 
     public SettingsScreen(MainScreen main) => _main = main;
 
-    public override void OnOpen() => _ = LoadAsync();
+    public override void OnOpen()
+    {
+        _volume = new VolumeControl(App);
+        _ = LoadAsync();
+    }
 
     public override string Title => S.Settings;
 
     public override IReadOnlyList<Hint> Hints =>
-        Items[_list.Selected] == Item.Volume && _volume != null
+        Items[_list.Selected] == Item.Volume && _volume.Exists
             ? [new(Glyph.DPad, S.HintLouder, Act.Right), new(Glyph.Circle, S.Back, Act.Back)]
             : [new(Glyph.Cross, S.Select, Act.Confirm), new(Glyph.Circle, S.Back, Act.Back)];
 
@@ -38,8 +38,7 @@ internal sealed class SettingsScreen : Screen
     {
         _zone = await App.Sys.GetTimeZoneAsync();
         _ntpSynced = await App.Sys.IsNtpSynchronizedAsync();
-        _volume = await App.Sys.GetVolumeAsync();
-        _volumeLoaded = true;
+        await _volume.LoadAsync();
         _pad = (await App.Sys.ListBluetoothPadsAsync()).Pads?.FirstOrDefault(p => p.Connected)?.Name;
         App.Invalidate();
     }
@@ -52,12 +51,12 @@ internal sealed class SettingsScreen : Screen
 
     public override void Update(InputFrame input)
     {
-        if (Items[_list.Selected] == Item.Volume && _volume != null)
+        if (Items[_list.Selected] == Item.Volume && _volume.Exists)
         {
             int delta = 0;
             foreach (Act a in input.Actions)
                 if (a == Act.Left) delta -= 5; else if (a == Act.Right) delta += 5;
-            if (delta != 0) SetVolume(Math.Clamp((_volumeTarget >= 0 ? _volumeTarget : _volume.Percent) + delta, 0, 100));
+            if (delta != 0) _ = _volume.SetAsync(_volume.Percent + delta, () => Sounds.Play(Sfx.Move));
         }
 
         int activated = _list.Update(input, out bool changed);
@@ -75,7 +74,7 @@ internal sealed class SettingsScreen : Screen
                 else App.Push(new DateTimeScreen());
                 break;
             case Item.Volume:
-                if (_volume == null && _volumeLoaded) App.Push(Dialog.Message(S.VolumeHardwareTitle, S.VolumeHardwareText));
+                if (_volume is { Loaded: true, Exists: false }) App.Push(Dialog.Message(S.VolumeHardwareTitle, S.VolumeHardwareText));
                 break;
             case Item.Palette: App.Push(new PaletteScreen()); break;
             case Item.Screensaver: App.Push(new ScreensaverScreen()); break;
@@ -89,39 +88,7 @@ internal sealed class SettingsScreen : Screen
         }
     }
 
-    private void SetVolume(int percent)
-    {
-        _volumeTarget = percent;
-        App.Invalidate();
-        if (!_volumeApplying) _ = ApplyVolumeAsync();
-    }
-
-    /// <summary>Applies the latest requested volume; repeated presses while amixer runs are coalesced.</summary>
-    private async Task ApplyVolumeAsync()
-    {
-        _volumeApplying = true;
-        try
-        {
-            while (_volume != null && _volumeTarget >= 0 && _volumeTarget != _volume.Percent)
-            {
-                int target = _volumeTarget;
-                CommandResult r = await App.Sys.SetVolumeAsync(_volume.Control, target);
-                if (!r.Ok) { App.Toast(r.Error!, sound: Sfx.Error); break; }
-                _volume = _volume with { Percent = target };
-                Sounds.Play(Sfx.Move); // at the new volume
-            }
-        }
-        finally
-        {
-            _volumeApplying = false;
-        }
-    }
-
-    public override void OnClose()
-    {
-        if (_volume != null && _volumeTarget >= 0)
-            RunFiles.SetSystemConfigValue("volume", JsonValue.Create(_volumeTarget));
-    }
+    public override void OnClose() => _volume.Save();
 
     private async Task PowerOffAsync()
     {
@@ -177,7 +144,7 @@ internal sealed class SettingsScreen : Screen
             Item.Bluetooth => !App.Sys.IsBluetoothOn ? S.BtOff : _pad ?? S.BtOn,
             Item.TimeZone => S.TzShortName(_zone ?? st.TimeZone) ?? S.Loading,
             Item.DateTime => FormatDateShort(st.Time),
-            Item.Volume => !_volumeLoaded ? S.Loading : _volume == null ? S.VolumeHardware : null,
+            Item.Volume => !_volume.Loaded ? S.Loading : !_volume.Exists ? S.VolumeHardware : null,
             Item.Palette => S.PaletteName(Theme.Palette.Id),
             Item.Screensaver => S.SaverNameShort(_saver),
             Item.Gamepad => GamepadLayout.Remap.IsDefault ? S.GamepadAsPrinted : S.GamepadChangedShort,
@@ -186,9 +153,9 @@ internal sealed class SettingsScreen : Screen
         if (value != null)
             Ui.Draw.TextMidRight(Fonts.Body, value, right, cy, ink.Value, right - left);
 
-        if (item == Item.Volume && _volume != null)
+        if (item == Item.Volume && _volume.Exists)
         {
-            int pct = _volumeTarget >= 0 ? _volumeTarget : _volume.Percent;
+            int pct = _volume.Percent;
             Ui.Draw.TextMidRight(Fonts.Body, $"{pct}%", right, cy, ink.Value);
             float barRight = right - Ui.Draw.Width(Fonts.Body, "100%") - 18;
             Ui.Draw.ProgressBar(new Rectangle(barRight - 260, cy - 6, 260, 12), pct / 100f, ink.Icon,

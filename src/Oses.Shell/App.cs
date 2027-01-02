@@ -171,9 +171,10 @@ internal sealed class App : IDisposable
                 if (RunFiles.TakeScreenshotRequest() is { } shot) _pendingShot = shot;
             }
             if (_sync.Pump()) _dirty = true;
-            InputFrame input = _input.Read(now);
+            InputFrame input = _input.Read(now, ignore: _script is { Finished: false }); // somebody may be playing on this PC
             _script?.Apply(this, input, now);
             HandleHintTaps(input);
+            UpdateRest(input, now);
             if (input.Any) _dirty = true;
 
             Screen top = Top;
@@ -275,6 +276,53 @@ internal sealed class App : IDisposable
         ScreensaverConfig.SetInhibit(inhibit);
     }
 
+    // ── A dark picture instead of the screensaver, see Screen.DrawsRest ──
+
+    /// <summary>As SAVER_SEC in native/idle/idle.c.</summary>
+    private const double RestAfter = 60, RestPlaceSeconds = 15;
+    private double _activeAt, _restDrawnAt;
+    private Screen? _rest;
+    /// <summary>The button or the finger that ended the rest is still down.</summary>
+    private bool _waking;
+
+    private void UpdateRest(InputFrame input, double now)
+    {
+        Screen? keeper = _stack.Find(s => s.DrawsRest);
+        if (keeper == null && !_waking)
+        {
+            _activeAt = now;
+            SetRest(null);
+            return;
+        }
+        bool down = input.PointerDown || _input.DirectionHeld || GamepadLayout.AnyButtonDown();
+        if (down || input.Any)
+        {
+            _activeAt = now;
+            _waking |= _rest != null;
+            SetRest(null);
+        }
+        else if (keeper != null && now - _activeAt >= RestAfter) SetRest(keeper);
+        if (_waking)
+        {
+            input.Clear();
+            input.PointerDown = false;
+            input.Swipe = default;
+            _waking = down;
+        }
+        if (_rest != null && now - _restDrawnAt >= 1)
+        {
+            _restDrawnAt = now;
+            _dirty = true;
+        }
+    }
+
+    private void SetRest(Screen? s)
+    {
+        if (s == _rest) return;
+        _rest = s;
+        _dirty = true;
+    }
+
     /// <summary>The video output is off, nothing is drawn (see <see cref="SystemCommands.BlankScreenAsync"/>).</summary>
     public bool ScreenOff { get; private set; }
 
@@ -313,6 +361,12 @@ internal sealed class App : IDisposable
 
     private void DrawFrame()
     {
+        if (_rest != null)
+        {
+            Raylib.ClearBackground(Color.Black);
+            _rest.DrawRest((int)(Now / RestPlaceSeconds));
+            return;
+        }
         int baseIndex = _stack.FindLastIndex(s => !s.IsOverlay);
         if (baseIndex < 0) baseIndex = 0;
         Screen baseScreen = _stack[baseIndex];

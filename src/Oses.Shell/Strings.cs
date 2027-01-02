@@ -135,6 +135,7 @@ internal static class S
     public const string PropChanged = "Изменён";
     public const string PropWhere = "Где";
     public const string TypeImage = "картинка";
+    public const string TypeMusic = "музыка";
     public const string TypeText = "текст";
     public const string TypeArchive = "архив";
     public const string TypeFile = "файл";
@@ -147,6 +148,17 @@ internal static class S
     public const string ViewCut = "Дальше файл не показан";
     public const string ViewEmpty = "Файл пустой";
     public static string ViewNumber(int i, int count) => $"{i} из {count}";
+    public const string Music = "Музыка";
+    public const string MusicPause = "Пауза";
+    public const string MusicPlay = "Играть";
+    public const string MusicSeek = "Перемотка, громкость";
+    public const string MusicFailed = "Этот файл сыграть не получилось: он испорчен или такой формат консоль не знает";
+    /// <summary>«4:05», «1:02:33».</summary>
+    public static string Duration(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Floor(seconds));
+        return t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
+    }
     public const string ViewFailed = "Эту картинку открыть не получилось";
     public const string ViewTooBig = "Картинка слишком большая: для неё не хватит памяти";
 
