@@ -87,6 +87,8 @@ internal sealed class App : IDisposable
         _dirty = true;
     }
 
+    public T? Find<T>() where T : Screen => _stack.OfType<T>().LastOrDefault();
+
     /// <summary>The screens over this one, from the nearest up.</summary>
     public IReadOnlyList<Screen> Above(Screen s) => _stack[(_stack.IndexOf(s) + 1)..];
 
@@ -232,7 +234,7 @@ internal sealed class App : IDisposable
     private double _inputChangedAt = -1;
 
     private bool CanRestartForInput =>
-        _exitCode == null && !Busy && !_stack.Any(s => s is KeyboardScreen or UpdateProgressScreen);
+        _exitCode == null && !Busy && !_stack.Any(s => s is KeyboardScreen or FileEditScreen or UpdateProgressScreen);
 
     /// <summary>True once /dev/input/event* differs from the set at start and has not changed for a second.</summary>
     private bool InputDevicesChangedAndSettled(double now)
@@ -382,7 +384,7 @@ internal sealed class App : IDisposable
         }
         if (baseScreen.HasPanel) Draw.InsetPanel(Theme.Panel, 16);
         baseScreen.Draw();
-        if (baseScreen.HasStatusBar) DrawStatusBar(baseScreen.Title);
+        if (baseScreen.HasStatusBar) DrawStatusBar(baseScreen.Title, baseScreen.Badge);
         _hintRects.Clear();
         if (baseScreen.HasStatusBar || baseScreen.Hints.Count > 0) DrawHintBar(baseScreen.Hints);
 
@@ -404,7 +406,7 @@ internal sealed class App : IDisposable
     }
 
     /// <summary>On the console's body: the title (or the OSES lettering without one), Wi-Fi, battery and time.</summary>
-    private void DrawStatusBar(string title)
+    private void DrawStatusBar(string title, Badge? badge)
     {
         OsesStatus st = Status.Current;
         const float cy = Theme.StatusY;
@@ -430,6 +432,16 @@ internal sealed class App : IDisposable
         Draw.WifiIcon(right - 12, cy, bars, Theme.OnBody);
         right -= 24 + 20;
 
+        if (badge is { } b)
+        {
+            float icon = b.Icon != null ? 24 : 0, w = b.Text.Length > 0 ? Draw.Width(Fonts.Small, b.Text) + 28 + icon : 0;
+            float x = Theme.Margin + 14 + Draw.TextMid(Fonts.Title, FileUi.FitName(Fonts.Title, title, right - Theme.Margin - (w > 0 ? w + 14 : 0)), Theme.Margin, cy, Theme.OnBody);
+            if (w == 0) return;
+            Draw.Panel(new Rectangle(x, 11, w, 30), 15, Theme.Ink);
+            if (b.Icon is { } picture) Icons.Draw(picture, x + 24, cy, b.Color);
+            Draw.TextMid(Fonts.Small, b.Text, x + 14 + icon, cy, b.Color);
+            return;
+        }
         if (title.Length > 0)
         {
             Draw.TextMid(Fonts.Title, title, Theme.Margin, cy, Theme.OnBody, right - Theme.Margin);
@@ -578,6 +590,7 @@ internal sealed class ScriptRunner
             case "l1": input.Actions.Add(Act.L1); break;
             case "r1": input.Actions.Add(Act.R1); break;
             case "select": input.Actions.Add(Act.Select); break;
+            case "r2": input.LineBreak = true; break;
             case "enter": input.EnterKey = true; input.Actions.Add(Act.Confirm); break;
             case "text": input.Typed += arg; break;
             case "tap":

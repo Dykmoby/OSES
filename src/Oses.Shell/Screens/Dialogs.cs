@@ -4,15 +4,13 @@ using Raylib_cs;
 
 namespace Oses.Shell.Screens;
 
-/// <summary>Centered dialog with a title, text and one or two buttons.</summary>
+/// <summary>Centered dialog with a title, text and one to three buttons.</summary>
 internal class Dialog : Screen
 {
     private readonly string _title;
     private readonly string _text;
     private readonly string[] _buttons;
     private readonly Action<int>? _onResult;
-    private readonly bool _danger;
-    private bool _error;
     private int _selected;
     private Rectangle[] _buttonRects = [];
 
@@ -23,7 +21,7 @@ internal class Dialog : Screen
         _text = text;
         _buttons = buttons;
         _onResult = onResult;
-        _danger = danger;
+        DangerButton = danger ? buttons.Length - 1 : -1;
         _selected = initial;
     }
 
@@ -31,18 +29,22 @@ internal class Dialog : Screen
         new(title, text, [S.Ok], _ => onClose?.Invoke());
 
     /// <summary>A message that something went wrong: the same, but heard as an error.</summary>
-    public static Dialog Failure(string text, string title = S.Error) => new(title, text, [S.Ok], null) { _error = true };
+    public static Dialog Failure(string text, string title = S.Error, Action? onClose = null) =>
+        new(title, text, [S.Ok], _ => onClose?.Invoke()) { IsFailure = true };
 
     public static Dialog Confirm(string title, string text, string confirmLabel, Action onConfirm, bool danger = false) =>
         // Safe default: the cancel button is selected first for dangerous actions.
         new(title, text, [S.Cancel, confirmLabel], i => { if (i == 1) onConfirm(); }, danger, danger ? 0 : 1);
 
-    public bool IsFailure => _error;
+    public bool IsFailure { get; init; }
+    public int DangerButton { get; init; }
+    /// <summary>What ○ is called.</summary>
+    public string BackLabel { get; init; } = S.Cancel;
     public override bool IsOverlay => true;
-    public override Sfx OpenSound => _error ? Sfx.Error : Sfx.Confirm;
+    public override Sfx OpenSound => IsFailure ? Sfx.Error : Sfx.Confirm;
 
     public override IReadOnlyList<Hint> Hints =>
-        _buttons.Length > 1 ? [new(Glyph.Cross, S.Select, Act.Confirm), new(Glyph.Circle, S.Cancel, Act.Back)]
+        _buttons.Length > 1 ? [new(Glyph.Cross, S.Select, Act.Confirm), new(Glyph.Circle, BackLabel, Act.Back)]
                             : [new(Glyph.Cross, S.Ok, Act.Confirm)];
 
     public override void Update(InputFrame input)
@@ -109,7 +111,7 @@ internal class Dialog : Screen
         for (int i = 0; i < _buttons.Length; i++)
         {
             _buttonRects[i] = new Rectangle(bx + i * (bw + gap), y, bw, buttonH);
-            Ui.Draw.Button(_buttonRects[i], _buttons[i], i == _selected, danger: _danger && i > 0 && i == _buttons.Length - 1);
+            Ui.Draw.Button(_buttonRects[i], _buttons[i], i == _selected, danger: i == DangerButton);
         }
     }
 }

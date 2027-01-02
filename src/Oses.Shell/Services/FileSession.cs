@@ -88,6 +88,9 @@ internal sealed class FileSession
     public bool IsPulledOut(params IEnumerable<string> paths) =>
         paths.Select(StickOf).Any(p => p != null && !_sys.IsUsbPresent(p.Stick!.Id));
 
+    /// <summary>The same plugging of the stick still lasts: put in again, it is another place.</summary>
+    public bool IsIn(FilePlace stick) => Places.Any(p => p.Path == stick.Path) && _sys.IsUsbPresent(stick.Stick!.Id);
+
     /// <summary>Folders of the games and of their saves are shown under the names of the games.</summary>
     public string NameOf(string path)
     {

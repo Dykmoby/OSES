@@ -42,14 +42,20 @@ public class FileStoreException : Exception
 {
     public FileStoreException(string message) : base(message) { }
     public FileStoreException(string message, Exception inner) : base(message, inner) { }
+    public bool IsNoSpace { get; protected init; }
+
+    internal static FileStoreException NoSpace(Exception inner) => new("не хватает места", inner) { IsNoSpace = true };
 }
 
 /// <param name="free">What a copy may take, on the card without <see cref="FileStore.Reserve"/>.</param>
-public sealed class NoSpaceException(long needed, long free, bool onCard) : FileStoreException("не хватает места")
+public sealed class NoSpaceException : FileStoreException
 {
-    public long Needed { get; } = needed;
-    public long Free { get; } = free;
-    public bool OnCard { get; } = onCard;
+    public NoSpaceException(long needed, long free, bool onCard) : base("не хватает места") =>
+        (Needed, Free, OnCard, IsNoSpace) = (needed, free, onCard, true);
+
+    public long Needed { get; }
+    public long Free { get; }
+    public bool OnCard { get; }
 }
 
 /// <summary>
@@ -222,6 +228,50 @@ public sealed class FileStore
         AtomicFile.FsyncDirectory(parent);
         return path;
     });
+
+    /// <summary>A new file that never has only a part of its contents.</summary>
+    /// <param name="anyName">When the name is taken, the file gets it with a number.</param>
+    public string CreateFile(string parent, string name, ReadOnlyMemory<byte> contents = default, bool anyName = false) => Guard("не удалось создать файл", () =>
+    {
+        string path = NewPath(parent, name, out Disk disk, mayBeTaken: anyName);
+        if (anyName) path = FreeName(path);
+        Write(path, contents, disk);
+        return path;
+    });
+
+    /// <summary>
+    /// Puts new contents into a file: until the last step the old ones stay under its name. Unlike a copy it may use the
+    /// <see cref="Reserve"/>: it is for small files that a person has typed, which must not be lost.
+    /// </summary>
+    public void Overwrite(string path, ReadOnlyMemory<byte> contents) => Guard("не удалось сохранить файл", () =>
+    {
+        Disk disk = RequireWritable(ParentOf(path));
+        if (FileTree.IsLink(path)) throw new FileStoreException("это ссылка на другой файл, менять его отсюда нельзя");
+        Write(path, contents, disk);
+    });
+
+    private void Write(string path, ReadOnlyMemory<byte> contents, Disk disk)
+    {
+        lock (_gate)
+        {
+            using Unlocked _ = Unlock(disk);
+            ResetStaging(disk);
+            try
+            {
+                string ready = Path.Combine(disk.Staging, "0");
+                using (var file = new FileStream(ready, FileMode.CreateNew, FileAccess.Write, FileShare.None, 0))
+                {
+                    file.Write(contents.Span);
+                    file.Flush(flushToDisk: true);
+                }
+                if (!OperatingSystem.IsWindows() && disk.Drive == null && File.Exists(path)) File.SetUnixFileMode(ready, File.GetUnixFileMode(path));
+                AtomicFile.Rename(ready, path);
+                AtomicFile.FsyncDirectory(ParentOf(path));
+                if (disk.Drive != null) AtomicFile.SyncFileSystem(disk.Root); // throws when the stick is gone
+            }
+            finally { FileTree.DeleteTree(disk.Staging); }
+        }
+    }
 
     public string Rename(string path, string name) => Guard("не удалось переименовать", () =>
     {
@@ -523,7 +573,7 @@ public sealed class FileStore
         try { return action(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            throw new FileStoreException(ex.HResult is ENOSPC or ErrorDiskFull ? "не хватает места" : what, ex);
+            throw ex.HResult is ENOSPC or ErrorDiskFull ? FileStoreException.NoSpace(ex) : new FileStoreException(what, ex);
         }
     }
 }

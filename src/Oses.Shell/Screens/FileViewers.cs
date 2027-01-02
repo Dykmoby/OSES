@@ -172,32 +172,45 @@ internal sealed class FileImageScreen : Screen
     }
 }
 
-/// <summary>The beginning of a text file (<see cref="TextFile.MaxBytes"/>), only for reading.</summary>
+/// <summary>The beginning of a text file (<see cref="TextFile.MaxBytes"/>). ✕ opens the editor where the file can be changed.</summary>
 internal sealed class FileTextScreen : Screen
 {
     private const float LineHeight = 30, TextWidth = 682, TopPadding = 12;
     private static readonly Rectangle Area = Theme.ListArea(FileUi.HeaderHeight);
 
     private readonly FileFolderScreen _folder;
-    private readonly FileItem _item;
     private readonly IReadOnlyList<string> _path;
+    private FileItem _item;
     private List<string>? _lines;
-    private bool _cut;
+    /// <summary>Says after the text that the file goes on.</summary>
+    private List<string> _cut = [];
     private float _scroll;
 
     public FileTextScreen(FileFolderScreen folder, FileItem item, IReadOnlyList<string> path) => (_folder, _item, _path) = (folder, item, path);
 
     public override string Title => _item.Name;
 
-    public override IReadOnlyList<Hint> Hints =>
+    private bool CanEdit => _lines != null && _cut.Count == 0 && _folder.CanEdit(_item);
+
+    public override IReadOnlyList<Hint> Hints => CanEdit ?
+    [
+        new(Glyph.Cross, S.FilesEdit, Act.Confirm), new(Glyph.Circle, S.Back, Act.Back),
+        new(Glyph.Triangle, S.FilesActions, Act.Triangle), new(Glyph.R1, S.ViewPage, Act.R1),
+    ] :
     [
         new(Glyph.DPad, S.ViewScroll, Act.Down), new(Glyph.R1, S.ViewPage, Act.R1),
         new(Glyph.Circle, S.Back, Act.Back), new(Glyph.Triangle, S.FilesActions, Act.Triangle),
     ];
 
-    private float ContentHeight => TopPadding + ((_lines?.Count ?? 0) + (_cut ? 1 : 0)) * LineHeight + 10;
+    private float ContentHeight => TopPadding + ((_lines?.Count ?? 0) + _cut.Count) * LineHeight + 10;
 
     public override void OnOpen() => _ = LoadAsync();
+
+    public override void OnResume()
+    {
+        var now = new FileInfo(_item.Path); // maybe the editor has changed it
+        if (!now.Exists || now.Length != _item.Size || now.LastWriteTime != _item.Modified) _ = LoadAsync();
+    }
 
     private async Task LoadAsync()
     {
@@ -205,11 +218,13 @@ internal sealed class FileTextScreen : Screen
         Dictionary<char, float> widths = Fonts.TextChars.ToDictionary(c => c, c => Ui.Draw.Width(Fonts.Small, c.ToString()));
         try
         {
-            (_lines, _cut) = await Task.Run(() =>
+            (_lines, bool cut, _item) = await Task.Run(() =>
             {
                 TextFile file = TextFile.Read(_item.Path);
-                return (Wrap(file.Text, widths), file.IsCut);
+                var info = new FileInfo(_item.Path);
+                return (Wrap(file.Text, widths), file.IsCut, _item with { Size = info.Length, Modified = info.LastWriteTime });
             });
+            _cut = cut ? Ui.Draw.Wrap(Fonts.Small, S.ViewCut, TextWidth) : [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -253,6 +268,7 @@ internal sealed class FileTextScreen : Screen
     {
         if (input.Has(Act.Back)) { Close(); return; }
         if (input.Has(Act.Triangle)) { _folder.OpenMenu(_item, this); return; }
+        if (input.Has(Act.Confirm) && CanEdit) { _ = _folder.EditAsync(_item); return; }
         float before = _scroll, page = MathF.Floor(Area.Height / LineHeight - 1) * LineHeight;
         foreach (Act a in input.Actions)
             _scroll += a switch { Act.Up => -2 * LineHeight, Act.Down => 2 * LineHeight, Act.L1 => -page, Act.R1 => page, _ => 0 };
@@ -275,7 +291,7 @@ internal sealed class FileTextScreen : Screen
         int first = Math.Max(0, (int)((_scroll - TopPadding) / LineHeight));
         int last = Math.Min(lines.Count - 1, (int)((_scroll + Area.Height) / LineHeight));
         for (int i = first; i <= last; i++) Ui.Draw.Text(Fonts.Small, lines[i], 52, top + i * LineHeight, Theme.Text);
-        if (_cut) Ui.Draw.Text(Fonts.Small, S.ViewCut, 52, top + lines.Count * LineHeight, Theme.TextFaint);
+        for (int i = 0; i < _cut.Count; i++) Ui.Draw.Text(Fonts.Small, _cut[i], 52, top + (lines.Count + i) * LineHeight, Theme.TextDim);
         Raylib.EndScissorMode();
         Ui.Draw.ScrollBar(new Rectangle(Area.X + Area.Width + 8, Area.Y + 2, 6, Area.Height - 14), ContentHeight, Area.Height, _scroll);
     }

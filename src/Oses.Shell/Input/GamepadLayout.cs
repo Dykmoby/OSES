@@ -46,12 +46,32 @@ internal static class GamepadLayout
     /// <summary>Raylib button → shell action, after the remap.</summary>
     public static (GamepadButton Button, Act Action)[] Buttons { get; private set; } = Build(GamepadRemap.Default);
 
+    /// <summary>Two buttons the text editor reads by itself, after the remap too.</summary>
+    public static GamepadButton LineBreak { get; private set; } = RaylibButton(PadButton.R2);
+    public static GamepadButton Erase { get; private set; } = RaylibButton(PadButton.Square);
+
     public static void Apply(GamepadRemap remap)
     {
         Remap = remap;
         Buttons = Build(remap);
+        LineBreak = RaylibButton(remap.PhysicalFor(PadButton.R2));
+        Erase = RaylibButton(remap.PhysicalFor(PadButton.Square));
     }
 
+    /// <summary>
+    /// The right stick of any pad is pushed this way. raylib DRM numbers the axes a pad has in the order of evdev (X, Y,
+    /// Z, RX, RY, RZ), where Z and RZ are the triggers; a pad without analogue triggers has the stick right after the left one.
+    /// </summary>
+    public static bool RightStick(Act direction)
+    {
+        foreach (int pad in Pads)
+        {
+            int x = IsDrm && Raylib.GetGamepadAxisCount(pad) >= 6 ? 3 : (int)GamepadAxis.RightX;
+            float v = Raylib.GetGamepadAxisMovement(pad, (GamepadAxis)(direction is Act.Up or Act.Down ? x + 1 : x));
+            if (direction is Act.Up or Act.Left ? v < -StickThreshold : v > StickThreshold) return true;
+        }
+        return false;
+    }
 
     private static (GamepadButton, Act)[] Build(GamepadRemap remap) =>
         [.. Actions.Select(a => (RaylibButton(remap.PhysicalFor(a.GameButton)), a.Action))];

@@ -83,9 +83,22 @@ internal sealed class FilePlacesScreen : Screen
         bool IsGone(string path) => gone.Any(g => path == g.Path || path.StartsWith(g.Path + Path.DirectorySeparatorChar, StringComparison.Ordinal));
         if (_files.Paste is { } job && IsGone(job.Items[0].Path)) _files.Paste = null;
         IReadOnlyList<Screen> above = App.Above(this);
+        if (above.Any(s => s is FileEditScreen)) return; // the text in it is still there, and it leaves by itself
         if (!above.Any(s => s is FileFolderScreen f && IsGone(f.Folder))) return;
         foreach (Screen s in above)
             if (s is not Dialog { IsFailure: true }) App.Pop(s);
+    }
+
+    /// <summary>Closes everything above and opens this folder.</summary>
+    public void GoTo(string folder, string? select)
+    {
+        CloseAbove();
+        App.Push(new FileFolderScreen(_files, folder, select));
+    }
+
+    public void CloseAbove()
+    {
+        foreach (Screen s in App.Above(this)) App.Pop(s);
     }
 
     private async Task EjectAsync(FilePlace place)

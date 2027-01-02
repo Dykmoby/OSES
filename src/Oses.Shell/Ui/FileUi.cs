@@ -13,7 +13,9 @@ internal static class FileUi
     public static readonly Rectangle Tray = new(36, 368, 728, 48);
     public static readonly Rectangle TrayCancel = new(564, 368, 200, 48);
 
-    public static FileKind KindOf(FileItem f) => f.IsFolder ? FileKind.Folder : Path.GetExtension(f.Name).ToLowerInvariant() switch
+    public static FileKind KindOf(FileItem f) => f.IsFolder ? FileKind.Folder : KindOf(f.Name);
+
+    public static FileKind KindOf(string file) => Path.GetExtension(file).ToLowerInvariant() switch
     {
         ".png" or ".jpg" or ".jpeg" or ".gif" or ".bmp" => FileKind.Image,
         // The last four are music too, though there is no decoder for them: the player says so.
@@ -81,6 +83,17 @@ internal static class FileUi
             s = s[n..].TrimStart();
         }
         return lines;
+    }
+
+    /// <summary>
+    /// How wide the letters of a text are, as <see cref="TextFile.Shown(char)"/> shows them. It touches the font only
+    /// here, so the result can be used on any thread. A tab is four spaces.
+    /// </summary>
+    public static Func<char, float> LetterWidths(UiFont f)
+    {
+        Dictionary<char, float> widths = Fonts.TextChars.ToDictionary(c => c, c => Draw.Width(f, c.ToString()));
+        float unknown = widths['?'], tab = 4 * widths[' '];
+        return c => c == '\t' ? tab : char.IsLowSurrogate(c) ? 0 : widths.GetValueOrDefault(TextFile.Shown(c), unknown);
     }
 
     /// <summary>The line above a list: the path, whose beginning is cut, and something about the folder on the right.</summary>

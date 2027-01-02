@@ -395,4 +395,49 @@ public class FileStoreTests
         Assert.Empty(Names(stick.Root));
         Assert.Equal([true, false], log);
     }
+
+    [Fact]
+    public void WritesAFileInOneStep()
+    {
+        var (data, store) = Make(free: 10); // the reserve is not for this
+        using var _ = data;
+        string path = store.CreateFile(store.Root, "a.txt");
+        Assert.Equal("", File.ReadAllText(path));
+        store.Overwrite(path, "текст"u8.ToArray());
+        Assert.Equal("текст", File.ReadAllText(path));
+        Assert.Equal(["a.txt"], Names(store.Root));
+
+        Assert.Throws<FileStoreException>(() => store.CreateFile(store.Root, "a.txt"));
+        Assert.Equal("a (2).txt", Path.GetFileName(store.CreateFile(store.Root, "a.txt", anyName: true)));
+        Assert.Throws<FileStoreException>(() => store.CreateFile(store.Root, " "));
+        string save = Put(data.Dir, "saves/farm/save", "ферма");
+        Assert.Throws<FileStoreException>(() => store.Overwrite(save, default));
+        Assert.Throws<FileStoreException>(() => store.CreateFile(Path.GetDirectoryName(save)!, "b"));
+        Assert.Equal("ферма", File.ReadAllText(save));
+
+        if (!Env.CanSymlink) return;
+        string link = Path.Combine(store.Root, "link");
+        File.CreateSymbolicLink(link, save);
+        Assert.Throws<FileStoreException>(() => store.Overwrite(link, default));
+        Assert.Equal("ферма", File.ReadAllText(save));
+    }
+
+    [Fact]
+    public void WritesToAStickOnlyWhileItIsOpen()
+    {
+        var (data, store) = Make();
+        using var _ = data;
+        string root = Path.Combine(data.Dir, "usb");
+        Directory.CreateDirectory(root);
+        var calls = new List<bool>();
+        bool works = true;
+        store.Drives = [new FileDrive(root, "vfat", on => { calls.Add(on); return works; })];
+        string path = store.CreateFile(root, "a.txt", "1"u8.ToArray());
+        store.Overwrite(path, "2"u8.ToArray());
+        Assert.Equal([true, false, true, false], calls);
+        works = false;
+        Assert.Throws<FileStoreException>(() => store.Overwrite(path, "3"u8.ToArray()));
+        Assert.Equal("2", File.ReadAllText(path));
+        Assert.Throws<FileStoreException>(() => store.CreateFile(root, "a?.txt"));
+    }
 }

@@ -6,12 +6,13 @@ using Raylib_cs;
 
 namespace Oses.Shell.Screens;
 
-internal enum FileAction { Copy, Move, Rename, Delete, Properties, NewFolder, MarkAll }
+internal enum FileAction { Copy, Move, Rename, Delete, Properties, Create, NewFolder, NewText, MarkAll, Edit }
 
-/// <summary>What can be done with a file or with the marked ones.</summary>
+/// <summary>What can be done with a file or with the marked ones, or what can be created.</summary>
 internal sealed class FileMenu : Screen
 {
-    private const float Width = 460, RowHeight = 48, HeaderHeight = 82;
+    private const float Width = 460, HeaderHeight = 82;
+    private readonly float _rowHeight;
     private readonly string _name, _details;
     private readonly IReadOnlyList<FileAction> _actions;
     private readonly string? _note;
@@ -22,9 +23,10 @@ internal sealed class FileMenu : Screen
     public FileMenu(string name, string details, IReadOnlyList<FileAction> actions, string? note, Action<FileAction> onPick)
     {
         (_name, _details, _actions, _note, _onPick) = (name, details, actions, note, onPick);
-        float h = HeaderHeight + actions.Count * RowHeight + (note != null ? 40 : 0) + 12;
+        _rowHeight = actions.Count + (note != null ? 1 : 0) > 6 ? 44 : 48;
+        float h = HeaderHeight + actions.Count * _rowHeight + (note != null ? 40 : 0) + 12;
         _rect = new Rectangle((Theme.Width - Width) / 2, MathF.Round((Theme.BodyHeight - h) / 2), Width, h);
-        _list = new ListView(new Rectangle(_rect.X + 10, _rect.Y + HeaderHeight, Width - 20, actions.Count * RowHeight), RowHeight) { Count = actions.Count };
+        _list = new ListView(new Rectangle(_rect.X + 10, _rect.Y + HeaderHeight, Width - 20, actions.Count * _rowHeight), _rowHeight) { Count = actions.Count };
     }
 
     public override bool IsOverlay => true;
@@ -56,7 +58,7 @@ internal sealed class FileMenu : Screen
             Rectangle r = _list.RowRect(i);
             RowInk ink = Ui.Draw.Row(_list, i);
             // From here on it is not about the file itself.
-            if (i > 0 && action is FileAction.NewFolder or FileAction.MarkAll) Raylib.DrawRectangle((int)r.X, (int)r.Y - 1, (int)r.Width, 1, Theme.TextFaint);
+            if (i > 0 && action is FileAction.Create or FileAction.MarkAll) Raylib.DrawRectangle((int)r.X, (int)r.Y - 1, (int)r.Width, 1, Theme.TextFaint);
             bool danger = action == FileAction.Delete;
             (Icon icon, string label) = action switch
             {
@@ -65,7 +67,10 @@ internal sealed class FileMenu : Screen
                 FileAction.Rename => (Icon.Rename, S.FilesRename),
                 FileAction.Delete => (Icon.Trash, S.FilesDelete),
                 FileAction.Properties => (Icon.About, S.FilesProperties),
-                FileAction.NewFolder => (Icon.FolderNew, S.FilesNewFolder),
+                FileAction.Create => (Icon.FolderNew, S.FilesCreate),
+                FileAction.NewFolder => (Icon.Folder, S.FilesCreateFolder),
+                FileAction.NewText => (Icon.FileText, S.FilesCreateText),
+                FileAction.Edit => (Icon.FileText, S.FilesEdit),
                 _ => (Icon.MarkAll, S.FilesMarkAll),
             };
             float cy = r.Y + r.Height / 2;
@@ -73,7 +78,7 @@ internal sealed class FileMenu : Screen
             Ui.Draw.TextMid(Fonts.BodyBold, label, r.X + 62, cy, danger ? ink.Status(Theme.Danger) : ink.Text);
         }
         if (_note == null) return;
-        float y = _rect.Y + HeaderHeight + _actions.Count * RowHeight + 24;
+        float y = _rect.Y + HeaderHeight + _actions.Count * _rowHeight + 24;
         Icons.Draw(Icon.Lock, _rect.X + 35, y, Theme.TextDim);
         Ui.Draw.TextMid(Fonts.Small, _note, _rect.X + 58, y, Theme.TextDim, Width - 80);
     }

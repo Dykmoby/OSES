@@ -28,8 +28,12 @@ internal sealed class FileFolderScreen : Screen
     private bool _busy;
     private bool _closed;
 
-    public FileFolderScreen(FileSession files, string path)
+    private readonly string? _first;
+
+    /// <param name="select">Path of the item to put the cursor on.</param>
+    public FileFolderScreen(FileSession files, string path, string? select = null)
     {
+        _first = select;
         _files = files;
         _path = path;
         _names = files.PathOf(path);
@@ -58,7 +62,7 @@ internal sealed class FileFolderScreen : Screen
                 if (_writable) hints.Add(create);
                 return [.. hints, back];
             }
-            if (Current is not { } item) return _writable ? [create, back] : [back];
+            if (Current is not { } item) return _writable ? [new(Glyph.Triangle, S.FilesCreate, Act.Triangle), back] : [back];
             var actions = new Hint(Glyph.Triangle, S.FilesActions, Act.Triangle);
             if (_marks.Count > 0)
                 return [new(Glyph.Cross, _marks.Contains(item.Path) ? S.FilesUnmark : S.FilesMark, Act.Confirm), actions, new(Glyph.Circle, S.FilesUnmarkAll, Act.Back)];
@@ -67,7 +71,7 @@ internal sealed class FileFolderScreen : Screen
         }
     }
 
-    public override void OnOpen() => _ = LoadAsync();
+    public override void OnOpen() => _ = LoadAsync(_first);
     public override void OnResume() => _ = LoadAsync();
     public override void OnClose() => _closed = true;
 
@@ -151,7 +155,7 @@ internal sealed class FileFolderScreen : Screen
         else if (input.Has(Act.Triangle))
         {
             if (Current is { } item) OpenMenu(item);
-            else if (_writable) CreateFolder();
+            else if (_writable) OpenCreateMenu();
         }
         else if (input.Has(Act.Square))
         {
@@ -228,18 +232,38 @@ internal sealed class FileFolderScreen : Screen
     public void OpenMenu(FileItem item, Screen? viewer)
     {
         var actions = new List<FileAction> { FileAction.Copy };
+        if (CanEdit(item)) actions.Insert(0, FileAction.Edit);
         if (_writable) actions.AddRange([FileAction.Move, FileAction.Rename, FileAction.Delete]);
         actions.Add(FileAction.Properties);
-        if (_writable && viewer == null) actions.Add(FileAction.NewFolder);
-        App.Push(new FileMenu(_files.NameOf(item.Path), FileUi.Details(item, App.Status.Current.Time), actions, _writable ? null : S.FilesReadOnlyNote, a =>
+        if (_writable && viewer == null) actions.Add(FileAction.Create);
+        string? note = !_writable ? S.FilesReadOnlyNote : FileUi.KindOf(item) == FileKind.Text && item.Size > TextFile.MaxBytes ? S.FilesTooBigToEdit : null;
+        App.Push(new FileMenu(_files.NameOf(item.Path), FileUi.Details(item, App.Status.Current.Time), actions, note, a =>
         {
-            if (viewer != null && a != FileAction.Properties)
+            if (viewer != null && a is not (FileAction.Properties or FileAction.Edit))
             {
                 App.Pop(viewer);
                 SelectItem(item);
             }
             Do(a, [item]);
         }));
+    }
+
+    public bool CanEdit(FileItem item) =>
+        _writable && FileUi.KindOf(item) == FileKind.Text && !item.IsLink && item.Size <= TextFile.MaxBytes;
+
+    /// <summary>Opens the editor over this folder or over the viewer.</summary>
+    public async Task EditAsync(FileItem item)
+    {
+        if (_busy) return;
+        _busy = true;
+        Screen from = App.Top;
+        try
+        {
+            FileEditScreen editor = await FileEditScreen.OpenAsync(_files, item.Path);
+            if (App.Top == from) App.Push(editor);
+        }
+        catch (FileStoreException ex) { Report(ex); }
+        finally { _busy = false; }
     }
 
     /// <summary>The viewer cannot read the file. If that is because the stick was pulled out, closes it and says so.</summary>
@@ -272,7 +296,8 @@ internal sealed class FileFolderScreen : Screen
             case FileAction.Rename: Rename(items[0]); break;
             case FileAction.Delete: _ = DeleteAsync(items); break;
             case FileAction.Properties: ShowProperties(items[0]); break;
-            case FileAction.NewFolder: CreateFolder(); break;
+            case FileAction.Edit: _ = EditAsync(items[0]); break;
+            case FileAction.Create: OpenCreateMenu(); break;
             case FileAction.MarkAll:
                 foreach (FileItem i in _items!) _marks.Add(i.Path);
                 _ = MeasureMarksAsync();
@@ -285,6 +310,35 @@ internal sealed class FileFolderScreen : Screen
     private string Describe(List<FileItem> items) => items.Count == 1
         ? $"«{FileUi.FitName(Fonts.SmallBold, _files.NameOf(items[0].Path), 240)}»"
         : S.FilesObject(items.Count(i => i.IsFolder), items.Count(i => !i.IsFolder));
+
+    private void OpenCreateMenu() =>
+        App.Push(new FileMenu(S.FilesCreate, S.FilesCreateIn(Title), [FileAction.NewFolder, FileAction.NewText], null, a =>
+        {
+            if (a == FileAction.NewFolder) CreateFolder();
+            else CreateText("");
+        }));
+
+    private void CreateText(string initial) =>
+        App.Push(new KeyboardScreen(S.FilesNewFile, S.FilesNewFileName, initial, 100, name => _ = CreateTextAsync(name.Trim()), russianFirst: true));
+
+    private async Task CreateTextAsync(string name)
+    {
+        _busy = true;
+        string file = name.Length == 0 ? S.FilesNote + ".txt" : FileUi.KindOf(name) == FileKind.Text ? name : name + ".txt";
+        string? path = null;
+        try
+        {
+            path = await Task.Run(() => _files.Store.CreateFile(_path, file, anyName: name.Length == 0));
+            App.Push(await FileEditScreen.OpenAsync(_files, path));
+        }
+        catch (FileStoreException ex)
+        {
+            if (path != null || _files.IsPulledOut(_path)) Report(ex);
+            else App.Push(Dialog.Failure(S.Sentence(ex.Message), onClose: () => CreateText(name)));
+        }
+        _busy = false;
+        await LoadAsync(path);
+    }
 
     private void CreateFolder() =>
         App.Push(new KeyboardScreen(S.FilesNewFolder, S.FilesFolderName, "", 100,

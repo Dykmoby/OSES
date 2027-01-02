@@ -22,6 +22,12 @@ internal sealed class InputFrame
     public Vector2 Swipe;
     /// <summary>Vertical drag this tick in pixels (positive: finger moved down) — scrolls lists.</summary>
     public float DragY;
+    /// <summary>The right stick, which only moves the cursor in a text; repeats while held.</summary>
+    public readonly List<Act> Caret = new(2);
+    /// <summary>□ is being held, repeats like the directions. The press itself is <see cref="Act.Square"/>.</summary>
+    public bool EraseRepeat;
+    /// <summary>R2: a line break in a text.</summary>
+    public bool LineBreak;
     /// <summary>Text typed on a physical keyboard (PC).</summary>
     public string Typed = "";
     /// <summary>Enter on a physical keyboard; also reported as <see cref="Act.Confirm"/>.</summary>
@@ -29,12 +35,14 @@ internal sealed class InputFrame
 
     public bool Has(Act a) => Actions.Contains(a);
     public bool IsRepeat(Act a) => Repeats.Contains(a);
-    public bool Any => Actions.Count > 0 || Tap.HasValue || DragY != 0 || Typed.Length > 0 || EnterKey;
+    public bool Any => Actions.Count > 0 || Tap.HasValue || DragY != 0 || Typed.Length > 0 || EnterKey || Caret.Count > 0 || EraseRepeat || LineBreak;
 
     public void Clear()
     {
         Actions.Clear();
         Repeats.Clear();
+        Caret.Clear();
+        EraseRepeat = LineBreak = false;
         Tap = null;
         DragY = 0;
         Typed = "";
@@ -42,16 +50,36 @@ internal sealed class InputFrame
     }
 }
 
+/// <summary>Turns a held button into repeated presses.</summary>
+internal sealed class Repeater
+{
+    private double _heldSince = -1, _last;
+
+    public (bool Fire, bool Repeat) Update(bool down, double now)
+    {
+        if (!down) { _heldSince = -1; return default; }
+        if (_heldSince < 0)
+        {
+            _heldSince = _last = now;
+            return (true, false);
+        }
+        if (now - _heldSince < InputReader.RepeatDelay || now - _last < InputReader.RepeatInterval) return default;
+        _last = now;
+        return (true, true);
+    }
+}
+
 /// <summary>Reads raylib input once per tick into an <see cref="InputFrame"/>.</summary>
 internal sealed class InputReader
 {
-    private const double RepeatDelay = 0.38;
-    private const double RepeatInterval = 0.085;
+    public const double RepeatDelay = 0.38, RepeatInterval = 0.085;
     private const float DragThreshold = 14;
 
     private static readonly Act[] Directions = [Act.Up, Act.Down, Act.Left, Act.Right];
-    private readonly double[] _heldSince = [-1, -1, -1, -1];
-    private readonly double[] _lastRepeat = new double[4];
+    private readonly Repeater[] _directions = [new(), new(), new(), new()], _caret = [new(), new(), new(), new()];
+    private readonly Repeater _erase = new();
+    private const double LineBreakPause = 0.12;
+    private double _lineBreakSeen = -1;
 
     private bool _pointerWasDown;
     private bool _dragging;
@@ -76,20 +104,14 @@ internal sealed class InputReader
         for (int d = 0; d < 4; d++)
         {
             bool down = DirectionDown(Directions[d]);
-            if (!down) { _heldSince[d] = -1; continue; }
-            DirectionHeld = true;
-            if (_heldSince[d] < 0)
-            {
-                _heldSince[d] = now;
-                _lastRepeat[d] = now;
-                f.Actions.Add(Directions[d]);
-            }
-            else if (now - _heldSince[d] >= RepeatDelay && now - _lastRepeat[d] >= RepeatInterval)
-            {
-                _lastRepeat[d] = now;
-                f.Actions.Add(Directions[d]);
-                f.Repeats.Add(Directions[d]);
-            }
+            DirectionHeld |= down;
+            (bool fire, bool repeat) = _directions[d].Update(down, now);
+            if (fire) f.Actions.Add(Directions[d]);
+            if (repeat) f.Repeats.Add(Directions[d]);
+
+            bool caret = GamepadLayout.RightStick(Directions[d]);
+            DirectionHeld |= caret;
+            if (_caret[d].Update(caret, now).Fire) f.Caret.Add(Directions[d]);
         }
 
         // ── Gamepad buttons ──
@@ -99,6 +121,13 @@ internal sealed class InputReader
                 if (Raylib.IsGamepadButtonPressed(pad, button) && !f.Actions.Contains(action))
                     f.Actions.Add(action);
         }
+        // R2 of the console bounces, so a press counts only after the button has been up for a while.
+        bool lineBreak = GamepadLayout.Pads.Any(p => Raylib.IsGamepadButtonPressed(p, GamepadLayout.LineBreak));
+        if (lineBreak && now - _lineBreakSeen >= LineBreakPause) f.LineBreak = true;
+        if (lineBreak || GamepadLayout.Pads.Any(p => Raylib.IsGamepadButtonDown(p, GamepadLayout.LineBreak))) _lineBreakSeen = now;
+        bool erase = GamepadLayout.Pads.Any(p => Raylib.IsGamepadButtonDown(p, GamepadLayout.Erase));
+        DirectionHeld |= erase;
+        f.EraseRepeat = _erase.Update(erase, now).Repeat;
 
         // ── Keyboard (PC) ──
         if (Raylib.IsKeyPressed(KeyboardKey.Enter) || Raylib.IsKeyPressed(KeyboardKey.KpEnter))

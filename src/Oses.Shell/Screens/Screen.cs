@@ -1,10 +1,14 @@
 using Oses.Shell.Input;
 using Oses.Shell.Ui;
+using Raylib_cs;
 
 namespace Oses.Shell.Screens;
 
 /// <summary>A hint in the bottom bar; tapping it does the same as pressing the button.</summary>
 internal readonly record struct Hint(Glyph Glyph, string Label, Act Action);
+
+/// <summary>A note after the name of a file in the status bar. Without a text there is only the name.</summary>
+internal readonly record struct Badge(string Text, Color Color, Icon? Icon = null);
 
 internal abstract class Screen
 {
@@ -12,6 +16,9 @@ internal abstract class Screen
 
     /// <summary>Title in the status bar (full screens). Empty: the OSES lettering.</summary>
     public virtual string Title => "";
+
+    /// <summary>The title is the name of a file: when it is cut, the extension stays.</summary>
+    public virtual Badge? Badge => null;
 
     /// <summary>A full screen is drawn on the dark panel (<see cref="Theme.Content"/>), not on the console's body.</summary>
     public virtual bool HasPanel => true;

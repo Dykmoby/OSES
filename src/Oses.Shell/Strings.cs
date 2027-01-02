@@ -59,6 +59,15 @@ internal static class S
     public const string FilesDelete = "Удалить";
     public const string FilesProperties = "Свойства";
     public const string FilesNewFolder = "Новая папка";
+    public const string FilesCreate = "Создать";
+    public static string FilesCreateIn(string folder) => $"в папке «{folder}»";
+    public const string FilesCreateFolder = "Папку";
+    public const string FilesCreateText = "Текстовый файл";
+    public const string FilesNewFile = "Новый файл";
+    public const string FilesNewFileName = $"Имя. «.txt» добавится само, без имени будет «{FilesNote}»";
+    public const string FilesNote = "Заметка";
+    public const string FilesEdit = "Изменить";
+    public const string FilesTooBigToEdit = "Больше 256 КБ, можно только читать";
     public const string FilesMarkAll = "Отметить всё";
     public const string FilesAbort = "Отменить";
     public const string FilesNewName = "Новое имя";
@@ -145,7 +154,7 @@ internal static class S
     public const string ViewTurn = "Листать";
     public const string ViewScroll = "Прокрутка";
     public const string ViewPage = "Страница";
-    public const string ViewCut = "Дальше файл не показан";
+    public const string ViewCut = "Дальше файл не показан: он больше 256 КБ. Такой можно только читать.";
     public const string ViewEmpty = "Файл пустой";
     public static string ViewNumber(int i, int count) => $"{i} из {count}";
     public const string Music = "Музыка";
@@ -161,6 +170,29 @@ internal static class S
     }
     public const string ViewFailed = "Эту картинку открыть не получилось";
     public const string ViewTooBig = "Картинка слишком большая: для неё не хватит памяти";
+
+    public const string EditSave = "Сохранить";
+    public const string EditToText = "К тексту";
+    public const string EditType = "Печатать";
+    public const string EditUndo = "Отменить";
+    public const string EditMoreSymbols = "Ещё знаки";
+    public const string EditEmpty = "Файл пустой, можно печатать";
+    public const string EditUnsaved = "не сохранено";
+    public const string EditSaved = "сохранено";
+    public const string EditSaving = "Сохранение…";
+    public const string EditAskTitle = "Сохранить правки?";
+    public static string EditAsk(string name) => $"Иначе «{name}» останется прежним.";
+    public const string EditReturn = "Вернуться";
+    public const string EditDiscard = "Не сохранять";
+    public const string EditFailedTitle = "Не сохранилось";
+    public const string EditPulled = "Флешку вынули, но текст цел. Вставьте её и сохраните ещё раз или положите файл в «Мои файлы».";
+    public const string EditNoSpaceUsb = "На флешке не хватает места. Освободите его или положите файл в «Мои файлы».";
+    public const string EditNoSpaceCard = "На карте не хватает места. Текст цел, но без сохранения он пропадёт при выключении.";
+    public const string EditToMyFiles = "В «Мои файлы»";
+    public const string EditFullTitle = "Больше не поместится";
+    public const string EditFull = "Здесь можно править файлы до 256 КБ.";
+    public const string EditNoLetterTitle = "Этот знак не записать";
+    public const string EditNoLetter = "Файл в старой кодировке, в ней такого знака нет.";
 
     /// <summary>A text of Oses.Update as a sentence.</summary>
     public static string Sentence(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..] + (s[^1] is '.' or '!' or '?' ? "" : ".");
@@ -344,6 +376,7 @@ internal static class S
     // ── Экранная клавиатура ──
     public const string KeySpace = "Пробел";
     public const string KeyDone = "Готово";
+    public const string KeyEnter = "Ввод";
     public const string KeyLangRu = "РУС";
     public const string KeyLangEn = "ENG";
     public const string KeySymbols = "!#1";
