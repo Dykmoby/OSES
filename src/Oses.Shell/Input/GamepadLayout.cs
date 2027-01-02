@@ -117,8 +117,8 @@ internal static class GamepadLayout
 
     /// <summary>
     /// Gamepads to read. raylib DRM registers the PS3 pad's "… Motion Sensors" node as a separate gamepad (3 axes,
-    /// index depends on readdir order): reading its axes would give phantom stick moves, so it is skipped by name.
-    /// Refreshed once a second (raylib desktop has hotplug; DRM scans devices only in InitWindow).
+    /// index depends on readdir order): reading its axes would give phantom stick moves, so it is skipped by name (the
+    /// console's patched build does not open it at all). Refreshed once a second.
     /// </summary>
     public static IReadOnlyList<int> Pads => _pads;
     private static int[] _pads = [];
@@ -138,6 +138,18 @@ internal static class GamepadLayout
         }
         _pads = [.. list];
     }
+
+    /// <summary>Opens the input devices that exist now. False if this raylib cannot (the console's has a patch for it).</summary>
+    public static bool RescanDevices()
+    {
+        try { OsesRescanInput(); }
+        catch (EntryPointNotFoundException) { return false; }
+        _padsCheckedAt = double.NegativeInfinity;
+        return true;
+    }
+
+    [DllImport("raylib", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void OsesRescanInput();
 
     /// <summary>Left stick deflection that counts as a direction (stick range is −1…1).</summary>
     public const float StickThreshold = 0.55f;

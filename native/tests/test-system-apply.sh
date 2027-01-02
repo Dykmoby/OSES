@@ -80,7 +80,7 @@ t_bootstrap() {
     grep -qx "status complete" <<< "$(state)" && grep -qx "version 1.0" <<< "$(state)" && ok "state: complete, 1.0" || bad "state: $(state)"
     [ "$(sc daemon-reload)" = 1 ] && ok "daemon-reload" || bad "daemon-reload count $(sc daemon-reload)"
     local en; en=$(grep '^enable --no-reload ' "$T/systemctl.log")
-    for u in oses-supervisor oses-statusd oses-system-apply oses-usb-hub-check oses-usb-hub-watch oses-wifi-ht-fix; do
+    for u in oses-supervisor oses-statusd oses-system-apply oses-usb-hub-check oses-usb-hub-watch oses-wifi-ht-fix oses-bluetooth; do
         grep -q " $u.service" <<< "$en" || bad "$u.service not enabled"
     done
     grep -q oses-rollback.service <<< "$en" && bad "oses-rollback.service (no [Install]) enabled" || ok "enabled: units with [Install] only"

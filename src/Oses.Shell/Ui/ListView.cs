@@ -13,6 +13,8 @@ internal sealed class ListView
     public Rectangle Area;
     public float RowHeight;
     public int Count;
+    /// <summary>Only the first rows can be selected, the rest are just shown. Null — all of them.</summary>
+    public int? Choices;
     public int Selected;
     public float Scroll;
 
@@ -44,18 +46,20 @@ internal sealed class ListView
     {
         changed = false;
         if (Count == 0) { Selected = 0; Scroll = 0; return -1; }
+        int choices = Choices ?? Count;
         int before = Selected;
         float scrollBefore = Scroll;
         int activated = -1;
 
         foreach (Act a in input.Actions)
         {
+            if (choices == 0) break;
             switch (a)
             {
-                case Act.Up: Selected = Step(Selected, -1, Count, input.IsRepeat(a)); break;
-                case Act.Down: Selected = Step(Selected, +1, Count, input.IsRepeat(a)); break;
+                case Act.Up: Selected = Step(Selected, -1, choices, input.IsRepeat(a)); break;
+                case Act.Down: Selected = Step(Selected, +1, choices, input.IsRepeat(a)); break;
                 case Act.L1: Selected = Math.Max(0, Selected - PageRows); break;
-                case Act.R1: Selected = Math.Min(Count - 1, Selected + PageRows); break;
+                case Act.R1: Selected = Math.Min(choices - 1, Selected + PageRows); break;
                 case Act.Confirm: activated = Selected; break;
             }
         }
@@ -71,14 +75,14 @@ internal sealed class ListView
         if (input.Tap is { } tap && Raylib.CheckCollisionPointRec(tap, Area))
         {
             int row = (int)((tap.Y - Area.Y + Scroll) / RowHeight);
-            if (row >= 0 && row < Count)
+            if (row >= 0 && row < choices)
             {
                 Selected = row;
                 activated = row;
             }
         }
 
-        Selected = Math.Clamp(Selected, 0, Count - 1);
+        Selected = Math.Clamp(Selected, 0, Math.Max(0, choices - 1));
         changed = Selected != before || Scroll != scrollBefore || activated >= 0;
         return activated;
     }

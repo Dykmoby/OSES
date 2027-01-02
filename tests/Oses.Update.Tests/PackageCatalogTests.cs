@@ -117,6 +117,20 @@ public class PackageCatalogTests
         Assert.Equal(Path.Combine(root, "current", "icon.png"), game.IconPath);
     }
 
+    [Theory]
+    [InlineData("", false, true)]
+    [InlineData(""","kind":"game" """, false, true)]
+    [InlineData(""","kind":"app" """, true, false)]
+    [InlineData(""","kind":"app","backup":["profile"]""", true, true)]
+    public void KindTellsApplicationsFromGames(string extra, bool app, bool backups)
+    {
+        using var data = new TempData();
+        Directory.CreateDirectory(data.Game("x"));
+        File.WriteAllText(Path.Combine(data.Game("x"), "game.json"), $$"""{"id":"x","name":"X","version":"1.0.0","exec":"run.sh"{{extra}}}""");
+        GameManifest game = Assert.Single(PackageCatalog.LoadGames(data.Dir)).Game!;
+        Assert.Equal((app, backups), (game.IsApp, game.HasBackups));
+    }
+
     [Fact]
     public void NoGamesDirectoryGivesEmptyList() =>
         Assert.Empty(PackageCatalog.LoadGames(Path.Combine(Path.GetTempPath(), "oses-nonexistent-" + Guid.NewGuid().ToString("N"))));

@@ -29,7 +29,7 @@ internal sealed class BackupService
     public async Task<string?> CopyChangedAsync(IReadOnlyList<InstalledPackage> games, DateTimeOffset now)
     {
         string? error = null;
-        foreach (InstalledPackage g in games)
+        foreach (InstalledPackage g in games.Where(g => g.Game!.HasBackups))
         {
             try
             {

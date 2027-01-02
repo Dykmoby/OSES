@@ -109,11 +109,74 @@ sed -i "${line}r $WORK/alsa-skip.c" "$MA"
 [[ "$(grep -c 'OSES patch' "$MA")" == 1 ]] || { echo "заплатка alsa не применилась" >&2; exit 1; }
 sed -n "$((line - 6)),$((line + 18))p" "$MA"
 
+# Заплатка ввода (второй геймпад по Bluetooth или USB).
+# 1. Тачпад DualSense raylib принимал за сенсорный экран (последний найденный побеждает), и настоящий сенсор пропадал.
+#    Тачпады и датчики движения теперь пропускаются.
+# 2. Крестовина у большинства геймпадов приходит осями ABS_HAT0X/Y, а не кнопками: переводим в кнопки крестовины.
+# 3. raylib ищет устройства только в InitWindow. OsesRescanInput() закрывает их и ищет заново, оболочка зовёт её, когда
+#    меняется /dev/input.
+python3 - platforms/rcore_drm.c <<'PATCH'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+def insert(after, new):
+    global text
+    if text.count(after) != 1:
+        sys.exit("заплатка ввода: место не найдено: " + after)
+    text = text.replace(after, after + new)
+insert("""    ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keyBits)), keyBits);
+""", """
+    /* OSES patch: a gamepad's touchpad is not the touchscreen, and its motion sensors are not a gamepad. */
+    unsigned long osesProps[NBITS(INPUT_PROP_CNT)] = { 0 };
+    ioctl(fd, EVIOCGPROP(sizeof(osesProps)), osesProps);
+    if (TEST_BIT(evBits, EV_ABS) && (TEST_BIT(osesProps, INPUT_PROP_POINTER) || TEST_BIT(osesProps, INPUT_PROP_ACCELEROMETER)))
+    {
+        close(fd);
+        return;
+    }
+""")
+insert("""                        CORE.Input.Gamepad.lastButtonPressed = (event.value == 1)? keycode : GAMEPAD_BUTTON_UNKNOWN;
+                    }
+                }
+            }
+""", """            /* OSES patch: the D-pad as a pair of axes. */
+            else if ((event.type == EV_ABS) && ((event.code == ABS_HAT0X) || (event.code == ABS_HAT0Y)))
+            {
+                bool osesX = (event.code == ABS_HAT0X);
+                CORE.Input.Gamepad.currentButtonState[i][osesX? GAMEPAD_BUTTON_LEFT_FACE_LEFT : GAMEPAD_BUTTON_LEFT_FACE_UP] = (event.value < 0);
+                CORE.Input.Gamepad.currentButtonState[i][osesX? GAMEPAD_BUTTON_LEFT_FACE_RIGHT : GAMEPAD_BUTTON_LEFT_FACE_DOWN] = (event.value > 0);
+            }
+""")
+text += """
+/* OSES patch: look for input devices again, as InitWindow() does. Whatever was held counts as released. */
+RLAPI void OsesRescanInput(void)
+{
+    if (platform.keyboardFd != -1) close(platform.keyboardFd);
+    if (platform.mouseFd != -1) close(platform.mouseFd);
+    for (int i = 0; i < platform.gamepadCount; i++) close(platform.gamepadStreamFd[i]);
+    platform.gamepadCount = 0;
+    platform.mouseIsTouch = false;
+    memset(platform.currentButtonStateEvdev, 0, sizeof(platform.currentButtonStateEvdev));
+    for (int i = 0; i < MAX_GAMEPADS; i++)
+    {
+        platform.gamepadStreamFd[i] = -1;
+        CORE.Input.Gamepad.ready[i] = false;
+        memset(CORE.Input.Gamepad.name[i], 0, sizeof(CORE.Input.Gamepad.name[i]));
+        memset(CORE.Input.Gamepad.currentButtonState[i], 0, sizeof(CORE.Input.Gamepad.currentButtonState[i]));
+        memset(CORE.Input.Gamepad.axisState[i], 0, sizeof(CORE.Input.Gamepad.axisState[i]));
+    }
+    InitEvdevInput();
+}
+"""
+open(path, "w").write(text)
+PATCH
+
 # SUPPORT_SSH_KEYBOARD_RPI=0: не лезть в stdin/tty (termios, KDSKBMODE, O_NONBLOCK на stdin).
 # Клавиатура всё равно читается из evdev, а без tty игра запускается из супервизора/по ssh -n.
+# SUPPORT_FILEFORMAT_JPG=1: в raylib 6.0 JPG по умолчанию выключен, а «Файлы» показывают фотографии.
 echo "== make -j$JOBS (PLATFORM_DRM, GLES2, shared)"
 make -j"$JOBS" PLATFORM=PLATFORM_DRM GRAPHICS=GRAPHICS_API_OPENGL_ES2 RAYLIB_LIBTYPE=SHARED \
-     CUSTOM_CFLAGS="-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0"
+     CUSTOM_CFLAGS="-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0 -DSUPPORT_FILEFORMAT_JPG=1"
 
 ls -l libraylib.so*
 rm -f "$OUT"/libraylib.so* "$OUT"/SHA256SUMS "$OUT"/BUILD-INFO.txt
@@ -126,7 +189,7 @@ cp "$OUT/libraylib.so.6.0.0" "$OUT/libraylib.so"
     echo "raylib $RAYLIB_VERSION (src/Makefile RAYLIB_VERSION=$(sed -n 's/^RAYLIB_VERSION *= *//p' Makefile))"
     echo "tarball sha256 $RAYLIB_SHA256"
     echo "flags PLATFORM=PLATFORM_DRM GRAPHICS=GRAPHICS_API_OPENGL_ES2 RAYLIB_LIBTYPE=SHARED CUSTOM_CFLAGS='-O2 -DSUPPORT_SSH_KEYBOARD_RPI=0'"
-    echo "PATCHED (source modified): rcore_drm.c eglChooseConfig(NULL attribs, count) -> eglGetConfigs; miniaudio.h ma_device_write__alsa skips the backlog after a stall; see scripts/raylib-build-local.sh"
+    echo "PATCHED (source modified): rcore_drm.c eglChooseConfig(NULL attribs, count) -> eglGetConfigs; miniaudio.h ma_device_write__alsa skips the backlog after a stall; rcore_drm.c input: touchpads and motion sensors skipped, D-pad axes, OsesRescanInput(); see scripts/raylib-build-local.sh"
     echo "built $(date -u +%FT%TZ) on $(uname -srm), $(gcc --version | head -1)"
     echo "NEEDED:"; readelf -d "$OUT/libraylib.so" | grep -E 'NEEDED|SONAME'
 } > "$OUT/BUILD-INFO.txt"

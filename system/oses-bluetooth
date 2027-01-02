@@ -1,0 +1,95 @@
+#!/bin/sh
+# OSES: switch Bluetooth on or off (the chip's power included) and remember it.
+#
+#   oses-bluetooth on | off    the shell's switch (through sudo)
+#   oses-bluetooth boot        oses-bluetooth.service: what was chosen last
+#
+# Off is the default. rfkill, "bluetoothctl power off" and a stopped bluetoothd
+# all leave the chip powered: its BT_ON line (GPIO 42) stays high. The kernel
+# releases that line only when the driver lets go of the chip (checked
+# 2027-01-02), so "off" unbinds the driver. Wi-Fi, in the same chip, has a power
+# line of its own and is not affected. Paired devices stay in /var/lib/bluetooth.
+
+STATE=/var/lib/oses/bluetooth-on
+DRIVER=/sys/bus/serial/drivers/hci_uart_bcm
+CHIP=serial0-0
+HCI=/sys/class/bluetooth/hci0
+log() { echo "oses-bluetooth: $*"; }
+
+# bluetoothd (6 MB) runs only while Bluetooth is on: this script starts it.
+own_bluetoothd() {
+    if systemctl is-enabled -q bluetooth.service 2>/dev/null; then
+        systemctl disable -q bluetooth.service
+    fi
+}
+
+# systemd-rfkill may bring back a block saved earlier, also a moment after the chip appears.
+unblock() {
+    for r in "$HCI"/rfkill*/soft; do
+        [ "$(cat "$r" 2>/dev/null)" = 1 ] && echo 0 > "$r"
+    done
+}
+
+powered() {
+    [ "$(busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered 2>/dev/null)" = "b true" ]
+}
+
+# wait_for <tenths of a second> <command...>
+wait_for() {
+    n=$1
+    shift
+    while ! "$@"; do
+        n=$((n - 1))
+        [ "$n" -le 0 ] && return 1
+        sleep 0.1
+    done
+}
+
+ready() {
+    unblock
+    powered && return 0
+    busctl set-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powered b true 2>/dev/null
+    return 1
+}
+
+power_on() {
+    [ -d "$DRIVER" ] || modprobe hci_uart
+    [ -e "$DRIVER/$CHIP" ] || echo "$CHIP" > "$DRIVER/bind" || return 1
+    wait_for 100 test -e "$HCI" || { log "the chip did not answer"; return 1; }
+    unblock
+    systemctl start bluetooth.service || return 1
+    wait_for 80 ready || { log "the adapter did not switch on"; return 1; }
+    log "on"
+}
+
+power_off() {
+    # bluetoothd says goodbye to the devices, so a gamepad switches itself off at once.
+    systemctl stop bluetooth.service
+    [ -e "$DRIVER/$CHIP" ] || { log "off"; return 0; }
+    unblock
+    echo "$CHIP" > "$DRIVER/unbind" || return 1
+    log "off, the chip has no power"
+}
+
+case "$1" in
+    on)
+        own_bluetoothd
+        power_on || { power_off; exit 1; }
+        : > "$STATE" && sync "$STATE" "${STATE%/*}"
+        ;;
+    off)
+        rm -f "$STATE" && sync "${STATE%/*}"
+        own_bluetoothd
+        power_off
+        ;;
+    boot)
+        own_bluetoothd
+        # The kernel finds the chip a few seconds into the boot; let it finish loading the firmware.
+        if ! [ -e "$HCI" ] && wait_for 300 test -e "$HCI"; then sleep 2; fi
+        if [ -e "$STATE" ]; then power_on; else power_off; fi
+        ;;
+    *)
+        echo "usage: oses-bluetooth on|off|boot" >&2
+        exit 2
+        ;;
+esac

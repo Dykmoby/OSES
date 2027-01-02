@@ -41,7 +41,7 @@ public static class AtomicFile
     public static void Rename(string from, string to) => Native.Rename(from, to);
 
     /// <summary>
-    /// Swaps two directories on the same file system in one step (renameat2 with RENAME_EXCHANGE on Linux), then
+    /// Swaps two directories (or files) on the same file system in one step (renameat2 with RENAME_EXCHANGE on Linux), then
     /// fsyncs their parents.
     /// </summary>
     public static void ExchangeDirectories(string a, string b)
@@ -53,6 +53,12 @@ public static class AtomicFile
 
     /// <summary>fsync of a directory so that renames/creations in it survive a power loss. No-op on Windows.</summary>
     public static void FsyncDirectory(string path) => Native.FsyncDirectory(path);
+
+    /// <summary>
+    /// syncfs of the file system a directory is on: cheaper than an fsync per file after writing a whole tree.
+    /// No-op outside Linux.
+    /// </summary>
+    public static void SyncFileSystem(string directory) => Native.SyncFileSystem(directory);
 
     /// <summary>
     /// Atomically points the symlink <paramref name="linkPath"/> at <paramref name="target"/>

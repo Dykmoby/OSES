@@ -71,6 +71,9 @@ internal static class Fonts
 
     private static int[] Codepoints(string s) => [.. s.Select(c => (int)c)];
 
+    /// <summary>Letters of the text fonts; the others are drawn as «?».</summary>
+    public static IEnumerable<char> TextChars => TextCodepoints().Select(c => (char)c);
+
     private static int[] TextCodepoints()
     {
         var list = new List<int>(240);

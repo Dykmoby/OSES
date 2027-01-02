@@ -96,7 +96,15 @@ internal readonly record struct CartridgeIcon(Texture2D Large, Texture2D Small)
     }
 }
 
-/// <summary>A game cartridge standing in the slot.</summary>
+/// <summary>What is on the label.</summary>
+/// <param name="IsApp">A memory card instead of a cartridge.</param>
+/// <param name="Strip">Text at the bottom of the label.</param>
+/// <param name="Update">There is an update: the strip turns green and gets an arrow.</param>
+/// <param name="IsFiles">The built-in file manager: a folder on the whole label, no strip.</param>
+internal readonly record struct CartridgeLook(string Id, string Name, bool IsApp = false, CartridgeIcon? Icon = null,
+    string Strip = "", bool Update = false, bool IsFiles = false);
+
+/// <summary>A game cartridge or an application's card standing in the slot.</summary>
 internal static class Cartridge
 {
     public const float SelectedWidth = 232, NeighbourWidth = 192;
@@ -107,10 +115,9 @@ internal static class Cartridge
     /// <param name="cx">Centre of the cartridge.</param>
     /// <param name="bottom">Everything below this line is hidden by the console's body.</param>
     /// <param name="focus">1 — the selected one, 0 — a neighbour, between them while the carousel moves.</param>
-    /// <param name="strip">Text at the bottom of the label.</param>
-    /// <param name="update">There is an update: the strip turns green and gets an arrow.</param>
-    public static void Draw(float cx, float y, float bottom, float focus, string id, string name, CartridgeIcon? icon, string strip, bool update)
+    public static void Draw(float cx, float y, float bottom, float focus, in CartridgeLook look)
     {
+        (string id, string name, _, CartridgeIcon? icon, string strip, bool update, _) = look;
         float w = MathF.Round(NeighbourWidth + (SelectedWidth - NeighbourWidth) * focus);
         float iconSize = CartridgeIcon.SmallSize + (CartridgeIcon.LargeSize - CartridgeIcon.SmallSize) * focus;
         float light = 0.82f + 0.18f * focus;
@@ -123,17 +130,34 @@ internal static class Cartridge
         y = MathF.Round(y);
         float h = bottom - y + BelowBottom;
 
-        // Shoulders, then the narrower top with cut corners.
-        Ui.Draw.Panel(new Rectangle(x, y + ShoulderY, w, h - ShoulderY), 6, edge);
-        Ui.Draw.Panel(new Rectangle(x + 3, y + ShoulderY + 2, w - 3, h - ShoulderY), 6, plastic);
-        Raylib.DrawTriangleStrip([new(x + 16, y), new(x + 10, y + 6), new(x + w - 16, y), new(x + w - 10, y + 6)], 4, edge);
-        Raylib.DrawRectangleRec(new Rectangle(x + 10, y + 6, w - 20, ShoulderY), plastic);
-        for (int i = 0; i < 8; i++)
-            Ui.Draw.Panel(new Rectangle(x + MathF.Round(w / 2) - 46 + i * 12, y + 12, 6, 16), 2, dark);
+        if (look.IsApp)
+        {
+            float cut = MathF.Round(w * 0.16f);
+            CutRectangle(new Rectangle(x, y, w, h), 6, cut, edge);
+            CutRectangle(new Rectangle(x + 3, y + 4, w - 3, h - 4), 3, cut + 1, plastic);
+            Ui.Draw.Panel(new Rectangle(x + 20, y + 16, 76, 12), 6, dark);
+        }
+        else
+        {
+            // Shoulders, then the narrower top with cut corners.
+            Ui.Draw.Panel(new Rectangle(x, y + ShoulderY, w, h - ShoulderY), 6, edge);
+            Ui.Draw.Panel(new Rectangle(x + 3, y + ShoulderY + 2, w - 3, h - ShoulderY), 6, plastic);
+            Raylib.DrawTriangleStrip([new(x + 16, y), new(x + 10, y + 6), new(x + w - 16, y), new(x + w - 10, y + 6)], 4, edge);
+            Raylib.DrawRectangleRec(new Rectangle(x + 10, y + 6, w - 20, ShoulderY), plastic);
+            for (int i = 0; i < 8; i++)
+                Ui.Draw.Panel(new Rectangle(x + MathF.Round(w / 2) - 46 + i * 12, y + 12, 6, 16), 2, dark);
+        }
 
         // Label.
         var label = new Rectangle(x + LabelX, y + LabelY, w - 2 * LabelX, MathF.Round(iconSize) + 22 + StripHeight);
         Ui.Draw.Panel(new Rectangle(label.X - 3, label.Y - 3, label.Width + 6, label.Height + 6), 9, dark);
+        if (look.IsFiles)
+        {
+            Ui.Draw.Panel(label, 7, Lit(Theme.Accent));
+            // A neighbour's label ends behind the body: the folder stands higher there.
+            Icons.Folder(label.X + label.Width / 2, label.Y + (label.Height - StripHeight * (1 - focus)) / 2, MathF.Round(84 + 44 * focus), Lit(Theme.OnAccent));
+            return;
+        }
         Color stripFill = Lit(update ? Theme.UpdateFill : PaperColor), stripText = Lit(update ? Theme.OnDanger : PaperInk);
         Ui.Draw.Panel(label, 7, stripFill);
         var picture = new Rectangle(label.X, label.Y, label.Width, label.Height - StripHeight);
@@ -174,6 +198,17 @@ internal static class Cartridge
         {
             Ui.Draw.TextCentered(Fonts.SmallBold, strip, stripRect, stripText);
         }
+    }
+
+    /// <summary>A rectangle with its upper corners cut off; <paramref name="left"/> is not larger than <paramref name="right"/>.</summary>
+    private static void CutRectangle(Rectangle r, float left, float right, Color c)
+    {
+        float end = r.X + r.Width;
+        Raylib.DrawRectangleRec(new Rectangle(r.X + left, r.Y, r.Width - left - right, left), c);
+        Raylib.DrawRectangleRec(new Rectangle(r.X, r.Y + left, r.Width - right, right - left), c);
+        Raylib.DrawRectangleRec(new Rectangle(r.X, r.Y + right, r.Width, r.Height - right), c);
+        Raylib.DrawTriangle(new(r.X, r.Y + left), new(r.X + left, r.Y + left), new(r.X + left, r.Y), c);
+        Raylib.DrawTriangle(new(end - right, r.Y + right), new(end, r.Y + right), new(end - right, r.Y), c);
     }
 
     // The label is printed paper: the same in every palette.

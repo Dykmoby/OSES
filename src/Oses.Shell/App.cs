@@ -146,11 +146,17 @@ internal sealed class App : IDisposable
             if (_terminate) { _exitCode = ExitTerminated; break; }
             if (GamepadLayout.IsDrm && InputDevicesChangedAndSettled(Now) && CanRestartForInput)
             {
-                // raylib DRM scans input devices only in InitWindow: after a USB hub reset the pad/touch are gone
-                // (or buttons stay "held"). Exit 0 without "launch": the supervisor restarts the shell at once.
-                Log.Warn("input devices changed, restarting the shell");
-                _exitCode = ExitNormal;
-                break;
+                // A wireless gamepad came or went, or the USB hub was reset. raylib DRM looks for input devices only in
+                // InitWindow; the console's build can look again (scripts/raylib-build-local.sh). With another build:
+                // exit 0 without "launch", the supervisor restarts the shell at once.
+                _inputChangedAt = -1;
+                if (GamepadLayout.RescanDevices()) Log.Info("input devices changed, opened them again");
+                else
+                {
+                    Log.Warn("input devices changed, restarting the shell");
+                    _exitCode = ExitNormal;
+                    break;
+                }
             }
             if (!GamepadLayout.IsDrm && Raylib.WindowShouldClose()) { _exitCode ??= ExitNormal; break; }
             double now = Now;
@@ -215,7 +221,7 @@ internal sealed class App : IDisposable
 
     public void RequestScreenshot(string path) => _pendingShot = path;
 
-    // ── Input device watch (DRM has no hotplug) ──
+    // ── Input device watch (raylib DRM does not do it) ──
 
     private string? _inputDevices;
     private double _inputCheckedAt = double.NegativeInfinity;
@@ -224,7 +230,7 @@ internal sealed class App : IDisposable
     private bool CanRestartForInput =>
         _exitCode == null && !Busy && !_stack.Any(s => s is KeyboardScreen or UpdateProgressScreen);
 
-    /// <summary>True once /dev/input/event* differs from the set at start and has not changed for 2 s.</summary>
+    /// <summary>True once /dev/input/event* differs from the set at start and has not changed for a second.</summary>
     private bool InputDevicesChangedAndSettled(double now)
     {
         if (now - _inputCheckedAt >= 1)
@@ -247,7 +253,7 @@ internal sealed class App : IDisposable
                 _inputChangedAt = now;
             }
         }
-        return _inputChangedAt >= 0 && now - _inputChangedAt >= 2;
+        return _inputChangedAt >= 0 && now - _inputChangedAt >= 1;
     }
 
     private bool _saverInhibited;
@@ -259,7 +265,7 @@ internal sealed class App : IDisposable
     /// </summary>
     private void UpdateSaverInhibit()
     {
-        if (_stack.Any(s => s is UpdateProgressScreen or BusyOverlay)) _inhibitUntil = Now + 1;
+        if (_stack.Any(s => s.HoldsScreensaver)) _inhibitUntil = Now + 1;
         bool inhibit = Now < _inhibitUntil;
         if (inhibit == _saverInhibited) return;
         _saverInhibited = inhibit;
@@ -319,12 +325,13 @@ internal sealed class App : IDisposable
         }
         if (baseScreen.HasPanel) Draw.InsetPanel(Theme.Panel, 16);
         baseScreen.Draw();
-        DrawStatusBar(baseScreen.Title);
+        if (baseScreen.HasStatusBar) DrawStatusBar(baseScreen.Title);
         _hintRects.Clear();
-        DrawHintBar(baseScreen.Hints);
+        if (baseScreen.HasStatusBar || baseScreen.Hints.Count > 0) DrawHintBar(baseScreen.Hints);
 
         for (int i = baseIndex + 1; i < _stack.Count; i++)
         {
+            if (_stack[i].Hidden) continue;
             Raylib.DrawRectangle(0, 0, Theme.Width, Theme.Height, Theme.Dim);
             _stack[i].Draw();
             if (_stack[i].Hints.Count > 0)
@@ -401,6 +408,7 @@ internal sealed class App : IDisposable
     private void HandleHintTaps(InputFrame input)
     {
         if (input.Tap is not { } tap || tap.Y < Theme.BodyHeight) return;
+        if (!Top.HasStatusBar && _hintRects.Count == 0) return; // the screen is drawn there
         foreach ((Rectangle r, Act a) in _hintRects)
         {
             if (Raylib.CheckCollisionPointRec(tap, r))

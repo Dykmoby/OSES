@@ -28,22 +28,127 @@ internal static class S
     public const string Play = "Играть";
     public const string Updates = "Обновления";
     public const string Settings = "Настройки";
+    public const string Open = "Открыть";
+    public const string Games = "Игры";
+    public const string Apps = "Приложения";
     public const string NoGamesTitle = "Игр пока нет";
     public const string NoGamesText = "Игры ставятся в /data/games/<id>/ — у каждой свой game.json.";
     public const string UpdateBadge = "Обновление";
     public const string Version = "Версия";
     public const string Launching = "Запуск…";
-    public static string LaunchFailed(string error) => $"Не удалось запустить игру: {error}";
+    public static string LaunchFailed(string error) => $"Не удалось запустить: {error}";
+
+    // ── Файлы ──
+    public const string Files = "Файлы";
+    public const string MyFiles = "Мои файлы";
+    public const string FilesSystem = "Система";
+    public const string FilesReadOnly = "только просмотр";
+    public const string FilesReadOnlyNote = "Менять здесь ничего нельзя";
+    public static string FilesFree(string size) => $"Свободно {size}";
+    public static string FilesOf(string size) => $"из {size}";
+    public const string FilesRest = "Остальное";
+    public const string FilesEmpty = "Здесь пока ничего нет";
+    public const string FilesFolder = "папка";
+    public const string FilesActions = "Действия";
+    public const string FilesMark = "Отметить";
+    public const string FilesUnmark = "Снять";
+    public const string FilesUnmarkAll = "Снять все";
+    public const string FilesCopy = "Копировать";
+    public const string FilesMove = "Переместить";
+    public const string FilesRename = "Переименовать";
+    public const string FilesDelete = "Удалить";
+    public const string FilesProperties = "Свойства";
+    public const string FilesNewFolder = "Новая папка";
+    public const string FilesMarkAll = "Отметить всё";
+    public const string FilesAbort = "Отменить";
+    public const string FilesNewName = "Новое имя";
+    public static string FilesNewNameKeeps(string extension) => $"Новое имя, «{extension}» останется в конце";
+    public const string FilesFolderName = "Имя папки";
+
+    public static string Plural(long n, string one, string few, string many) =>
+        n % 100 is >= 11 and <= 14 ? many : (n % 10) switch { 1 => one, >= 2 and <= 4 => few, _ => many };
+    public static string FilesCount(long n) => $"{n} {Plural(n, "файл", "файла", "файлов")}";
+    public static string FoldersCount(long n) => $"{n} {Plural(n, "папка", "папки", "папок")}";
+    /// <summary>«2 папки, 12 файлов», without what there is none of.</summary>
+    public static string FilesInside(long folders, long files) =>
+        folders > 0 && files > 0 ? $"{FoldersCount(folders)}, {FilesCount(files)}" : folders > 0 ? FoldersCount(folders) : files > 0 ? FilesCount(files) : "пусто";
+    /// <summary>What an action is about, in the accusative: «3 файла», «1 папку».</summary>
+    public static string FilesObject(long folders, long files) =>
+        files == 0 ? $"{folders} {Plural(folders, "папку", "папки", "папок")}"
+        : folders == 0 ? FilesCount(files)
+        : $"{folders + files} {Plural(folders + files, "объект", "объекта", "объектов")}";
+
+    public static string FilesMarked(int n, string? size) => $"Отмечено {n}" + (size != null ? $", всего {size}" : "");
+    public static string FilesPasteTo(bool move, string what, string folder) => $"{(move ? FilesMove : FilesCopy)} {what} в «{folder}»";
+    public static string FilesPasteWhere(bool move, string what) => $"{(move ? FilesMove : FilesCopy)} {what}: куда?";
+    public static string FilesPasteElsewhere(bool move, string what) => $"{(move ? FilesMove : FilesCopy)} {what}: сюда нельзя";
+    public static string FilesPasteHere(bool move) => move ? "Переместить сюда" : "Копировать сюда";
+    public static string FilesPasteCancelled(bool move) => move ? "Перемещение отменено." : "Копирование отменено.";
+    public const string FilesAlreadyHere = "Файлы и так здесь.";
+    public static string FilesProgressTitle(bool move) => move ? "Перемещение" : "Копирование";
+    public static string FilesProgressItem(int item, int items) => $"{item} из {items}";
+    public static string FilesDone(bool move, string what) => $"{(move ? "Перемещено" : "Скопировано")}: {what}.";
+    public static string FilesStopped(bool move, int done, int items) => $"{(move ? "Перемещено" : "Скопировано")} {done} из {items}.";
+    public const string FilesNothingDone = "Ничего не изменилось: всё пропущено.";
+    public const string FilesNoSpaceTitle = "Не хватает места";
+    public static string FilesNoSpace(string needed, string free) =>
+        $"Нужно {needed}, свободно {free}. Ещё 512 МБ на карте всегда остаются для сохранений игр.";
+
+    public const string FileExists = "Такой файл уже есть";
+    public const string FolderExists = "Такая папка уже есть";
+    public const string FilesThereNow = "В папке сейчас";
+    public static string FilesComing(bool move) => move ? "Переносится" : "Копируется";
+    public static string FilesSameForRest(bool folders) => folders ? "Так же для остальных папок" : "Так же для остальных файлов";
+    public const string FilesSkip = "Пропустить";
+    public const string FilesReplace = "Заменить";
+    public const string FilesMerge = "Объединить";
+    public const string FilesKeepBoth = "Оставить оба";
+    public const string FilesKeepBothFolders = "Оставить обе";
+    public const string FilesInterrupt = "Прервать";
+    public const string FilesForAll = "Для всех";
+
+    public static string FilesDeleteTitle(string what) => $"Удалить {what}?";
+    public static string FilesAndMore(string names, int more) => $"{names} и ещё {more}";
+    public static string FilesDeleteInside(string inside, string size) => $"Вместе со всем, что внутри: {inside}, {size}.";
+    public const string FilesDeleteForever = "Вернуть потом будет нельзя.";
+    public const string FilesDeleting = "Удаление…";
+    public static string FilesDeleted(string what) => $"Удалено: {what}.";
+
+    public const string PropType = "Тип";
+    public const string PropSize = "Размер";
+    public const string PropPixels = "Размеры";
+    public const string PropInside = "Внутри";
+    public const string PropChanged = "Изменён";
+    public const string PropWhere = "Где";
+    public const string TypeImage = "картинка";
+    public const string TypeText = "текст";
+    public const string TypeArchive = "архив";
+    public const string TypeFile = "файл";
+    public const string TypeLink = "ссылка";
+
+    public const string ViewFull = "Во весь экран";
+    public const string ViewTurn = "Листать";
+    public const string ViewScroll = "Прокрутка";
+    public const string ViewPage = "Страница";
+    public const string ViewCut = "Дальше файл не показан";
+    public const string ViewEmpty = "Файл пустой";
+    public static string ViewNumber(int i, int count) => $"{i} из {count}";
+    public const string ViewFailed = "Эту картинку открыть не получилось";
+    public const string ViewTooBig = "Картинка слишком большая: для неё не хватит памяти";
+
+    /// <summary>A text of Oses.Update as a sentence.</summary>
+    public static string Sentence(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..] + (s[^1] is '.' or '!' or '?' ? "" : ".");
 
     // ── Итог прошлого запуска (last-exit) ──
     public const string GameFailedTitle = "Игра завершилась с ошибкой";
-    public static string GameFailedCode(string name, int code) => $"«{name}» завершилась с кодом {code}.";
-    public static string GameFailedSignal(string name, int signal, string? signalName) =>
+    public const string AppFailedTitle = "Приложение завершилось с ошибкой";
+    public static string GameFailedCode(string name, int code, bool app = false) => $"«{name}» завершил{(app ? "ось" : "ась")} с кодом {code}.";
+    public static string GameFailedSignal(string name, int signal, string? signalName, bool app = false) =>
         signal == 9
-            ? $"«{name}» была остановлена принудительно ({signalName ?? "SIGKILL"}): не закрылась вовремя или не хватило памяти."
-            : $"«{name}» аварийно остановлена сигналом {signal}{(signalName != null ? $" ({signalName})" : "")}.";
-    public static string GameFailedAfter(double seconds) =>
-        seconds < 60 ? $"Проработала {seconds:0} с." : $"Проработала {seconds / 60:0} мин.";
+            ? $"«{name}» {(app ? "было остановлено" : "была остановлена")} принудительно ({signalName ?? "SIGKILL"}): не закрыл{(app ? "ось" : "ась")} вовремя или не хватило памяти."
+            : $"«{name}» аварийно остановлен{(app ? "о" : "а")} сигналом {signal}{(signalName != null ? $" ({signalName})" : "")}.";
+    public static string GameFailedAfter(double seconds, bool app = false) =>
+        $"Проработал{(app ? "о" : "а")} " + (seconds < 60 ? $"{seconds:0} с." : $"{seconds / 60:0} мин.");
 
     // ── Статус-строка ──
     public const string WifiOff = "нет сети";
@@ -54,6 +159,7 @@ internal static class S
 
     // ── Настройки ──
     public const string Wifi = "Wi-Fi";
+    public const string Bluetooth = "Bluetooth";
     public const string TimeZone = "Часовой пояс";
     public const string DateTime = "Дата и время";
     public const string Volume = "Громкость";
@@ -179,6 +285,36 @@ internal static class S
     public const string WifiWrongPassword = "неверный пароль или сеть не отвечает";
     public const string WifiNotFound = "сеть не найдена";
 
+    // ── Bluetooth ──
+    public const string BtIntro = "Беспроводные геймпады";
+    public const string BtOn = "включён";
+    public const string BtOff = "выключен";
+    public const string BtTurnOn = "Включить";
+    public const string BtTurnOff = "Выключить";
+    public const string BtTurningOn = "Включаю Bluetooth…";
+    public const string BtTurningOff = "Выключаю Bluetooth…";
+    public const string BtSearch = "Искать";
+    public const string BtSearching = "Поиск…";
+    public const string BtConnect = "Подключить";
+    public const string BtDisconnect = "Отключить";
+    public const string BtFound = "новый";
+    public const string BtSaved = "не подключён";
+    public static string BtConnectedBattery(int percent) => $"подключён, заряд {percent}%";
+    public const string BtOffNote = "Пока Bluetooth выключен, он не тратит заряд. Включайте его, когда нужен беспроводной геймпад.";
+    public const string BtPairNote =
+        "Новый DualSense или DualShock 4: держите Create (Share) и PS, пока индикатор не замигает часто. " +
+        "Другие геймпады переводятся в режим сопряжения по своей инструкции.";
+    public const string BtChoose = "Выберите геймпад в списке и подключите его.";
+    public const string BtNone = "Геймпады не найдены.";
+    public const string BtPressPs =
+        "Нажмите на геймпаде кнопку PS, и он подключится сам. Если после консоли его подключали к другому устройству, " +
+        "забудьте его здесь и найдите заново.";
+    public const string BtForgetText = "Чтобы подключить геймпад снова, его придётся искать заново.";
+    public static string BtConnectedTo(string name) => $"{name} подключён.";
+    public const string BtChipSilent = "Bluetooth не ответил. Попробуйте ещё раз.";
+    public const string BtNoAnswer = "Геймпад не ответил. Поднесите его ближе, снова переведите в режим сопряжения и повторите.";
+    public const string BtRefused = "Геймпад отказал в сопряжении. Снова переведите его в режим сопряжения и повторите.";
+
     // ── Экранная клавиатура ──
     public const string KeySpace = "Пробел";
     public const string KeyDone = "Готово";
@@ -278,7 +414,8 @@ internal static class S
     public static string Size(long bytes) =>
         bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} ГБ"
         : bytes >= 1L << 20 ? $"{bytes / (double)(1L << 20):0.0} МБ"
-        : $"{bytes / 1024.0:0} КБ";
+        : bytes >= 1024 ? $"{bytes / 1024.0:0} КБ"
+        : $"{bytes} Б";
 
     // ── Обновления ──
     public const string UpdTitle = "Обновления";

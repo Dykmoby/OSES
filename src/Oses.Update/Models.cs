@@ -3,9 +3,16 @@ using System.Text.Json.Serialization;
 namespace Oses.Update;
 
 /// <summary><c>game.json</c>.</summary>
-/// <param name="Backup">What to copy from the save folder, see <see cref="SaveBackups"/>; null: everything but logs.</param>
+/// <param name="Backup">What to copy from the save folder, see <see cref="SaveBackups"/>; null: everything but logs
+/// (for an application: nothing).</param>
+/// <param name="Kind"><c>"app"</c> puts it among the applications; null or anything else is a game.</param>
 public sealed record GameManifest(string Id, string Name, string Version, string Exec, string? Icon, string? UpdateUrl,
-    string[]? Backup = null);
+    string[]? Backup = null, string? Kind = null)
+{
+    [JsonIgnore] public bool IsApp => Kind == "app";
+    /// <summary>Whether the shell keeps copies of what it saves.</summary>
+    [JsonIgnore] public bool HasBackups => !IsApp || Backup is { Length: > 0 };
+}
 
 /// <summary>A system or a game as installed under <c>/data</c>.</summary>
 /// <param name="Root"><c>/data/system</c> or <c>/data/games/&lt;id&gt;</c>.</param>

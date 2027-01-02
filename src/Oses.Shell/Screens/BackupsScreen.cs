@@ -21,7 +21,7 @@ internal sealed class BackupGamesScreen : Screen
     /// <summary>The list of games, or the copies at once when there is only one game.</summary>
     public static Screen Open()
     {
-        IReadOnlyList<InstalledPackage> games = PackageCatalog.LoadGames();
+        IReadOnlyList<InstalledPackage> games = [.. PackageCatalog.LoadGames().Where(g => g.Game!.HasBackups)];
         return games.Count switch
         {
             0 => Dialog.Message(S.Saves, S.NoGamesTitle + "."),

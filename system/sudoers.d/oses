@@ -24,7 +24,11 @@ Cmnd_Alias OSES_TIME = /usr/bin/timedatectl set-timezone *, \
 # process started by systemd without a login session).
 Cmnd_Alias OSES_NET = /usr/bin/nmcli *
 
+# Bluetooth: the switch in the settings. Pairing needs no root.
+Cmnd_Alias OSES_BLUETOOTH = /usr/local/sbin/oses-bluetooth on, \
+                            /usr/local/sbin/oses-bluetooth off
+
 # Volume.
 Cmnd_Alias OSES_VOLUME = /usr/bin/amixer *
 
-pi ALL=(root) NOPASSWD: OSES_POWER, OSES_UNITS, OSES_TIME, OSES_NET, OSES_VOLUME
+pi ALL=(root) NOPASSWD: OSES_POWER, OSES_UNITS, OSES_TIME, OSES_NET, OSES_BLUETOOTH, OSES_VOLUME

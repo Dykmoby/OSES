@@ -117,7 +117,16 @@ internal class Dialog : Screen
 internal sealed class BusyOverlay : Screen
 {
     private readonly string _text;
-    public BusyOverlay(string text) => _text = text;
+    private readonly double _delay;
+    private double _openedAt;
+
+    /// <param name="delay">Shown only when the work takes longer than this, in seconds.</param>
+    public BusyOverlay(string text, double delay = 0) => (_text, _delay) = (text, delay);
+
+    public override void OnOpen() => _openedAt = App.Now;
+    public override bool Hidden => App.Now - _openedAt < _delay;
+    public override bool HoldsScreensaver => true;
+    public override Sfx OpenSound => _delay > 0 ? Sfx.None : Sfx.Confirm;
     public override bool IsOverlay => true;
     public override bool Animating => true;
     public override Sfx CloseSound => Sfx.None;

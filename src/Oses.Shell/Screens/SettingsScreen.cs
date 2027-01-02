@@ -8,7 +8,7 @@ namespace Oses.Shell.Screens;
 
 internal sealed class SettingsScreen : Screen
 {
-    private enum Item { Wifi, TimeZone, DateTime, Volume, Palette, Screensaver, Gamepad, Saves, Updates, About, PowerOff }
+    private enum Item { Wifi, Bluetooth, TimeZone, DateTime, Volume, Palette, Screensaver, Gamepad, Saves, Updates, About, PowerOff }
     private static readonly Item[] Items = Enum.GetValues<Item>();
 
     private readonly MainScreen _main;
@@ -16,6 +16,7 @@ internal sealed class SettingsScreen : Screen
 
     private string? _zone;
     private bool? _ntpSynced;
+    private string? _pad;
     private VolumeInfo? _volume;
     private bool _volumeLoaded;
     private int _volumeTarget = -1;
@@ -39,6 +40,7 @@ internal sealed class SettingsScreen : Screen
         _ntpSynced = await App.Sys.IsNtpSynchronizedAsync();
         _volume = await App.Sys.GetVolumeAsync();
         _volumeLoaded = true;
+        _pad = (await App.Sys.ListBluetoothPadsAsync()).Pads?.FirstOrDefault(p => p.Connected)?.Name;
         App.Invalidate();
     }
 
@@ -66,6 +68,7 @@ internal sealed class SettingsScreen : Screen
         switch (Items[activated])
         {
             case Item.Wifi: App.Push(new WifiScreen()); break;
+            case Item.Bluetooth: App.Push(new BluetoothScreen()); break;
             case Item.TimeZone: App.Push(new TimeZoneScreen(_zone)); break;
             case Item.DateTime:
                 if (_ntpSynced == true) App.Push(Dialog.Message(S.DtTitle, S.DtSyncedText));
@@ -148,7 +151,7 @@ internal sealed class SettingsScreen : Screen
         Item item = Items[i];
         (string label, Icon icon) = item switch
         {
-            Item.Wifi => (S.Wifi, Icon.Wifi), Item.TimeZone => (S.TimeZone, Icon.Zone), Item.DateTime => (S.DateTime, Icon.Clock),
+            Item.Wifi => (S.Wifi, Icon.Wifi), Item.Bluetooth => (S.Bluetooth, Icon.Bluetooth), Item.TimeZone => (S.TimeZone, Icon.Zone), Item.DateTime => (S.DateTime, Icon.Clock),
             Item.Volume => (S.Volume, Icon.Volume), Item.Palette => (S.Palette, Icon.Palette), Item.Screensaver => (S.Screensaver, Icon.Saver),
             Item.Gamepad => (S.Gamepad, Icon.Pad), Item.Saves => (S.Saves, Icon.Saves),
             Item.Updates => (S.Updates, Icon.Update), Item.About => (S.About, Icon.About),
@@ -171,6 +174,7 @@ internal sealed class SettingsScreen : Screen
         string? value = item switch
         {
             Item.Wifi => st.Wifi.State == "connected" ? st.Wifi.Ssid : st.Wifi.State == "disconnected" ? S.WifiOff : S.WifiUnavailable,
+            Item.Bluetooth => !App.Sys.IsBluetoothOn ? S.BtOff : _pad ?? S.BtOn,
             Item.TimeZone => S.TzShortName(_zone ?? st.TimeZone) ?? S.Loading,
             Item.DateTime => FormatDateShort(st.Time),
             Item.Volume => !_volumeLoaded ? S.Loading : _volume == null ? S.VolumeHardware : null,

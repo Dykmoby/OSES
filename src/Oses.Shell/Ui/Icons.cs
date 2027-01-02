@@ -8,7 +8,8 @@ internal enum Icon
 {
     Wifi, Zone, Clock, Volume, Saver, Palette, Pad, Update, About, Power,
     WifiDot, Wifi1, Wifi2, Wifi3, WifiOff, Lock, Check, Chevron, ArrowUp, ArrowRight, Shift, Backspace,
-    PsCross, PsCircle, PsTriangle, PsSquare, Saves,
+    PsCross, PsCircle, PsTriangle, PsSquare, Saves, Bluetooth,
+    Folder = 48, File, FileText, FileImage, FileZip, More, Copy, Move, Rename, Trash, FolderNew, Chip, MarkAll,
 }
 
 /// <summary>White shapes from the embedded atlas.png, tinted when drawn. Always at 1:1 on whole pixels.</summary>
@@ -45,6 +46,14 @@ internal static class Icons
 
     /// <summary>Speaker slots, 64×64.</summary>
     public static void Speaker(float cx, float cy, Color c) => Part(SpeakerCell, cx - 32, cy - 32, c);
+
+    /// <summary>A large folder. 128, 96 and 84 px are ready in the atlas, other sizes are scaled.</summary>
+    public static void Folder(float cx, float cy, float size, Color c)
+    {
+        Rectangle source = size switch { 96 => new(128, 256, 96, 96), 84 => new(128, 352, 84, 84), _ => new(0, 256, 128, 128) };
+        if (source.Width == size) Part(source, cx - size / 2, cy - size / 2, c);
+        else Raylib.DrawTexturePro(_atlas, source, new Rectangle(MathF.Round(cx - size / 2), MathF.Round(cy - size / 2), size, size), default, 0, c);
+    }
 
     private static void Part(Rectangle source, float x, float y, Color c) =>
         Raylib.DrawTextureRec(_atlas, source, new(MathF.Round(x), MathF.Round(y)), c);

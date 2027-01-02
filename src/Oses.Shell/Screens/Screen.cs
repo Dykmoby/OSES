@@ -16,6 +16,15 @@ internal abstract class Screen
     /// <summary>A full screen is drawn on the dark panel (<see cref="Theme.Content"/>), not on the console's body.</summary>
     public virtual bool HasPanel => true;
 
+    /// <summary>False for a screen that takes the whole picture; without hints it gets the place of their bar too.</summary>
+    public virtual bool HasStatusBar => true;
+
+    /// <summary>An overlay that is not worth showing yet: its work may be done in a moment.</summary>
+    public virtual bool Hidden => false;
+
+    /// <summary>Work goes on that the screensaver, which stops this process, must not interrupt.</summary>
+    public virtual bool HoldsScreensaver => false;
+
     /// <summary>Overlays (dialogs) are drawn over the screen below them, dimmed.</summary>
     public virtual bool IsOverlay => false;
 

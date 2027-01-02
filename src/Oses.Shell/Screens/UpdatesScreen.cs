@@ -183,6 +183,7 @@ internal sealed class UpdateProgressScreen : Screen
     }
 
     public override bool IsOverlay => true;
+    public override bool HoldsScreensaver => true;
     public override bool Animating => !_finished;
 
     private bool CanCancel => !_finished && _progress.Stage is UpdateStage.Downloading or UpdateStage.Verifying or UpdateStage.Extracting;

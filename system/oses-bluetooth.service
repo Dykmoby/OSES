@@ -1,0 +1,13 @@
+[Unit]
+Description=OSES: Bluetooth as it was left, without power when it is off
+# Start from the files of the current system version.
+After=oses-system-apply.service dbus.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oses-bluetooth boot
+RemainAfterExit=yes
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

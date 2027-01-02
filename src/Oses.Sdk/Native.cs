@@ -10,6 +10,9 @@ internal static partial class Native
     [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
     private static partial int fsync(int fd);
 
+    [LibraryImport("libc", EntryPoint = "syncfs", SetLastError = true)]
+    private static partial int syncfs(int fd);
+
     [LibraryImport("libc", EntryPoint = "close")]
     private static partial int close(int fd);
 
@@ -55,6 +58,17 @@ internal static partial class Native
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
         }
+    }
+
+    /// <summary>Writes out everything pending on the file system of a directory. Linux only, a no-op elsewhere.</summary>
+    public static void SyncFileSystem(string directory)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        int fd = open(directory, 0 /* O_RDONLY */);
+        int result = fd < 0 ? -1 : syncfs(fd);
+        int errno = Marshal.GetLastPInvokeError();
+        if (fd >= 0) close(fd);
+        if (result != 0) throw new IOException($"syncfs('{directory}') failed, errno {errno}: {Marshal.GetPInvokeErrorMessage(errno)}", errno);
     }
 
     /// <summary>rename(2): atomically replaces <paramref name="to"/> (file, symlink or empty directory).</summary>

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const target = path.join(here, '../../src/Oses.Shell/Ui/atlas.png');
 const logo = JSON.parse(fs.readFileSync(path.join(here, 'logo.json'), 'utf8'));
-const W = 256, H = 192, CELL = 32;
+const W = 256, H = 512, CELL = 32;
 
 const dot = (x, y, r = 1.2) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" stroke="none"/>`;
 const p = d => `<path d="${d}"/>`;
@@ -47,15 +47,38 @@ const icons = [
   [26, 2.4, p('M12 5.600L17.9 15.600H6.100z')],                                                              // Triangle
   [26, 2.4, '<rect x="7" y="7" width="10" height="10" rx=".5"/>'],                                             // Square
   [30, 2.2, p('M4 4h12.500L20 7.500V20H4zM8 4v5h7V4M7.500 20v-6.500h9V20')],                                 // Saves
+  [30, 2.2, p('M6.500 7.500l11 9-5.500 4.500V3l5.500 4.500-11 9')],                                                        // Bluetooth
 ];
+// From cell 48 (y = 192), under the lettering and the speaker.
+const folder = p('M3 6.5a1.5 1.5 0 0 1 1.5-1.5H9l2.5 3h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z');
+const files = [
+  [30, 2.2, folder],                                                                                           // Folder
+  [30, 2.2, p('M6 3h8l5 5v13H6zM14 3v5h5')],                                                                   // File
+  [30, 2.2, p('M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h5')],                                                     // FileText
+  [30, 2.2, '<rect x="3" y="4.5" width="18" height="15" rx="2"/>' + p('M4 17l5-5 4 4 2.5-2.5L20 18') + dot(15.5, 9, 1.5)], // FileImage
+  [30, 2.2, p('M4 9v11h16V9M3 4h18v5H3zM10 13h4')],                                                            // FileZip
+  [26, 2.2, dot(5, 12, 2) + dot(12, 12, 2) + dot(19, 12, 2)],                                                  // More
+  [30, 2.2, '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/>' + p('M15.5 8.5V5.5a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3')], // Copy
+  [30, 2.2, p('M10.5 19h-6A1.5 1.5 0 0 1 3 17.5v-11A1.5 1.5 0 0 1 4.5 5H9l2.5 3h8A1.5 1.5 0 0 1 21 9.5M14 15.5h7.5M18.5 12l3.5 3.5-3.5 3.5')], // Move
+  [30, 2.2, p('M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19zM13.5 7l3.5 3.5')],                                           // Rename
+  [30, 2.2, p('M4 7h16M9 7V4h6v3M6 7l1 13.5h10L18 7M10 11v5.5M14 11v5.5')],                                    // Trash
+  [30, 2.2, p('M11 19H4.5A1.5 1.5 0 0 1 3 17.5v-11A1.5 1.5 0 0 1 4.5 5H9l2.5 3h8A1.5 1.5 0 0 1 21 9.5V12M17.5 14.5v6.5M14.25 17.75h6.5')], // FolderNew
+  [30, 2.2, '<rect x="6" y="6" width="12" height="12" rx="2"/>'
+    + p('M9.5 3v3M14.5 3v3M9.5 18v3M14.5 18v3M3 9.5h3M3 14.5h3M18 9.5h3M18 14.5h3') + dot(12, 12, 1.6)],       // Chip
+  [30, 2.2, p('M2.5 12.5l4.5 4.5L16 7.5M12.5 16l1 1 8.5-9.5')],                                                // MarkAll
+];
+// Folder again in large sizes: [x, y, size].
+const folders = [[0, 256, 128], [128, 256, 96], [128, 352, 84]];
 const slots = [[-23, 13], [-13, 21], [-3, 24], [7, 21], [17, 13]]
   .map(([y, hw]) => `<rect x="${-hw}" y="${y}" width="${2 * hw}" height="5" rx="2.5"/>`).join('');
 
 let body = '';
-icons.forEach(([size, stroke, shapes], i) => {
+const svg = (x, y, size, stroke, shapes) => `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
+[...icons.entries(), ...files.map((f, i) => [48 + i, f])].forEach(([i, [size, stroke, shapes]]) => {
   const x = (i % 8) * CELL + (CELL - size) / 2, y = Math.floor(i / 8) * CELL + (CELL - size) / 2;
-  body += `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
+  body += svg(x, y, size, stroke, shapes);
 });
+for (const [x, y, size] of folders) body += svg(x, y, size, 1.8, folder);
 // Lettering 86x24 at (0, 128); speaker slots 64x64 at (96, 128).
 body += `<svg x="0" y="128" width="86" height="24" viewBox="0 0 ${logo.w} 100" preserveAspectRatio="xMinYMid meet"><path fill="#fff" fill-rule="evenodd" d="${logo.d}"/></svg>`;
 body += `<g transform="translate(128 160) rotate(-45)" fill="#fff">${slots}</g>`;
@@ -94,7 +117,7 @@ const { width, height, rgba } = decode(shot);
 if (width !== W || height !== H) throw new Error(`unexpected size ${width}x${height}`);
 for (let i = 0; i < rgba.length; i += 4) { rgba[i + 3] = rgba[i]; rgba[i] = rgba[i + 1] = rgba[i + 2] = 255; }
 fs.writeFileSync(target, encode(W, H, rgba));
-console.log(`${path.relative(process.cwd(), target)}: ${icons.length} icons, ${fs.statSync(target).size} bytes`);
+console.log(`${path.relative(process.cwd(), target)}: ${icons.length + files.length} icons, ${fs.statSync(target).size} bytes`);
 stop(0);
 
 function decode(png) {

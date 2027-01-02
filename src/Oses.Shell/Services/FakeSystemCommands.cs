@@ -99,6 +99,62 @@ internal sealed class FakeSystemCommands : SystemCommands
         }
     }
 
+    private bool _bluetooth;
+    private double _searchedFrom = -1;
+    private readonly List<BluetoothPad> _pads = [];
+    private static double Seconds => Environment.TickCount64 / 1000.0;
+
+    public override bool IsBluetoothOn => _bluetooth;
+
+    public override async Task<CommandResult> SetBluetoothAsync(bool on, CancellationToken ct = default)
+    {
+        await Task.Delay(on ? 1500 : 400, ct);
+        _bluetooth = on;
+        for (int i = 0; i < _pads.Count; i++) _pads[i] = _pads[i] with { Connected = false, Battery = null };
+        return CommandResult.Success;
+    }
+
+    /// <summary>A DualSense is found two seconds into a search.</summary>
+    public override Task<(IReadOnlyList<BluetoothPad>? Pads, string? Error)> ListBluetoothPadsAsync(CancellationToken ct = default)
+    {
+        if (_bluetooth && _pads.Count == 0 && _searchedFrom >= 0 && Seconds - _searchedFrom > 2)
+            _pads.Add(new BluetoothPad("/fake/1", "24:A6:FA:00:00:01", "DualSense Wireless Controller", false, false, null));
+        IReadOnlyList<BluetoothPad> list = _bluetooth ? [.. _pads] : [];
+        return Task.FromResult<(IReadOnlyList<BluetoothPad>?, string?)>((list, null));
+    }
+
+    public override IDisposable? SearchBluetooth()
+    {
+        _searchedFrom = Seconds;
+        return new FakeSearch(this);
+    }
+
+    private sealed class FakeSearch(FakeSystemCommands owner) : IDisposable
+    {
+        public void Dispose() => owner._searchedFrom = -1;
+    }
+
+    public override async Task<CommandResult> PairBluetoothAsync(BluetoothPad pad, CancellationToken ct = default)
+    {
+        await Task.Delay(1500, ct);
+        _pads[0] = _pads[0] with { Paired = true, Connected = true, Battery = 85 };
+        return CommandResult.Success;
+    }
+
+    public override async Task<CommandResult> DisconnectBluetoothAsync(BluetoothPad pad, CancellationToken ct = default)
+    {
+        await Task.Delay(400, ct);
+        _pads[0] = _pads[0] with { Connected = false, Battery = null };
+        return CommandResult.Success;
+    }
+
+    public override async Task<CommandResult> ForgetBluetoothAsync(BluetoothPad pad, CancellationToken ct = default)
+    {
+        await Task.Delay(300, ct);
+        _pads.Clear();
+        return CommandResult.Success;
+    }
+
     private static readonly string[] FakeZones =
     [
         "Africa/Cairo", "Africa/Johannesburg", "Africa/Lagos", "Africa/Nairobi",
