@@ -166,7 +166,7 @@ jobs:
           tarball="out/release/oses-system-${{ steps.ver.outputs.version }}-linux-arm64.tar.gz"
           sha="$(sha256sum "$tarball" | cut -d' ' -f1)"
           grep -q "\"sha256\": \"$sha\"" out/release/manifest.json
-          tar -tzvf "$tarball" | head -40
+          tar -tzvf "$tarball"
 
       - uses: actions/upload-artifact@v4
         with:
